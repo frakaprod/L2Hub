@@ -1,1 +1,4 @@
-- La fenêtre de mise à jour montre clairement tout ce qui change, version par version, même si tu en as sauté plusieurs
+- Place la barre où tu veux : en haut, en bas, à gauche ou à droite, au premier lancement ou dans les réglages
+- À gauche ou à droite, les miniatures des box s'empilent dans la barre et sont plus grandes
+- L'aperçu des réglages montre la position de la barre
+- Sur les petits écrans, la fenêtre des réglages défile

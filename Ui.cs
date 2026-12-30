@@ -199,16 +199,25 @@ class Tab { public int Box, State; public string Name; public bool Active; publi
 class HeaderBar : Canvas
 {
     // Onglets avec miniature en direct, affiches quand une box est ouverte.
+    public int Side; // 0 haut, 1 bas, 2 gauche, 3 droite
+    public bool Vertical { get { return Side >= 2; } }
     public List<Tab> Tabs = new List<Tab>(); string key = ""; int hot = -1;
     public bool SetTabs(List<Tab> l)
     {
-        string k = Width + ""; foreach (Tab t in l) k += "|" + t.Box + "," + t.State + "," + t.Active + "," + t.Name;
+        string k = Side + "," + Left0 + "," + Width + "," + Height; foreach (Tab t in l) k += "|" + t.Box + "," + t.State + "," + t.Active + "," + t.Name;
         if (k == key) return false;
-        key = k; Tabs = l; int gap = Ui.S(8), right = Width - Ui.S(12), room = right - Left0 - Ui.S(10);
+        key = k; Tabs = l; int gap = Ui.S(8), m = Ui.S(3), top = Ui.S(21);
+        if (Vertical)
+        {
+            int th = l.Count == 0 ? 0 : Math.Max(Ui.S(24), Math.Min(Ui.S(96), (Height - Left0 - Ui.S(10) - gap * (l.Count - 1)) / l.Count)), ty = Left0, tw = Width - Ui.S(22);
+            foreach (Tab t in l) { t.Area = new Rectangle(Ui.S(10), ty, tw, th); ty += th + gap; t.View = new Rectangle(t.Area.X + m, t.Area.Y + top, tw - 2 * m, Math.Max(1, th - top - m)); }
+            Invalidate(); return true;
+        }
+        int right = Width - Ui.S(12), room = right - Left0 - Ui.S(10);
         int w = l.Count == 0 ? 0 : Math.Min(Ui.S(132), (room - gap * (l.Count - 1)) / l.Count), x = right - l.Count * (w + gap) + gap;
         foreach (Tab t in l)
         {
-            t.Area = new Rectangle(x, Ui.S(4), Math.Max(1, w), Height - Ui.S(11)); x += w + gap; int m = Ui.S(3), top = Ui.S(21);
+            t.Area = new Rectangle(x, Ui.S(Side == 1 ? 7 : 4), Math.Max(1, w), Height - Ui.S(11)); x += w + gap;
             t.View = new Rectangle(t.Area.X + m, t.Area.Y + top, Math.Max(1, t.Area.Width - 2 * m), Math.Max(1, t.Area.Height - top - m));
         }
         Invalidate(); return true;
@@ -236,7 +245,7 @@ class HeaderBar : Canvas
     public int Left0;
     public static void Back(Graphics g, int w, int h)
     {
-        Ui.Header(g, w, h); Ui.Glow(g, new RectangleF(-Ui.S(60), -Ui.S(40), Ui.S(320), h + Ui.S(80)), Color.FromArgb(70, 226, 140, 54));
+        Ui.Header(g, w, h); Ui.Glow(g, new RectangleF(-Ui.S(60), -Ui.S(40), Ui.S(320), Math.Min(h, Ui.S(78)) + Ui.S(80)), Color.FromArgb(70, 226, 140, 54));
     }
     public void SetState(int[] s, string info)
     {
@@ -248,11 +257,28 @@ class HeaderBar : Canvas
     {
         Graphics g = e.Graphics; Back(g, Width, Height); g.SmoothingMode = SmoothingMode.AntiAlias;
         int m = Ui.S(44); g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-        g.DrawImage(Ui.Emblem, new Rectangle(Ui.S(10), (Height - m) / 2, m, m));
-        using (Font f = Ui.Title(25)) Ui.GoldText(g, "L2 HUB", f, Ui.S(58), (Height - f.GetHeight(g)) / 2f);
-        if (Tabs.Count > 0) PaintTabs(g); else PaintGems(g);
-        using (SolidBrush b = new SolidBrush(Ui.Bronze)) g.FillRectangle(b, 0, Height - Math.Max(1, Ui.S(1)), Width, Math.Max(1, Ui.S(1)));
-        Ui.Rule(g, 0, Width, Height - Ui.S(2), false);
+        int hh = Vertical ? Ui.S(66) : Height; g.DrawImage(Ui.Emblem, new Rectangle(Ui.S(10), (hh - m) / 2, m, m));
+        using (Font f = Ui.Title(25)) Ui.GoldText(g, "L2 HUB", f, Ui.S(58), (hh - f.GetHeight(g)) / 2f);
+        if (Tabs.Count > 0) PaintTabs(g); else if (Vertical) PaintGemsV(g); else PaintGems(g);
+        int o = Math.Max(1, Ui.S(1)); // filet dore du cote du jeu
+        if (Vertical) { Ui.Rule(g, Ui.S(12), Width - Ui.S(12), hh, true); using (SolidBrush b = new SolidBrush(Ui.Bronze)) g.FillRectangle(b, Side == 2 ? Width - o : 0, 0, o, Height); using (SolidBrush b = new SolidBrush(Color.FromArgb(150, Ui.Gold))) g.FillRectangle(b, Side == 2 ? Width - 2 * o : o, 0, o, Height); return; }
+        using (SolidBrush b = new SolidBrush(Ui.Bronze)) g.FillRectangle(b, 0, Side == 1 ? 0 : Height - o, Width, o);
+        Ui.Rule(g, 0, Width, Side == 1 ? o : Height - Ui.S(2), false);
+    }
+    void PaintGemsV(Graphics g)
+    {
+        int per = 6; float y = Left0 + Ui.S(14);
+        for (int i = 0; i < States.Length; i += per, y += Ui.S(22))
+        {
+            int n = Math.Min(per, States.Length - i); float x = Width / 2f - (n - 1) * Ui.S(20) / 2f;
+            for (int k = 0; k < n; k++, x += Ui.S(20))
+            {
+                int s = States[i + k]; Color c = s == 3 ? Ui.Alarm : s == 2 ? Color.FromArgb(120, 214, 120) : s == 1 ? Ui.Ember : Color.FromArgb(44, 32, 22);
+                if (s > 0) Ui.Glow(g, new RectangleF(x - Ui.S(13), y - Ui.S(13), Ui.S(26), Ui.S(26)), Color.FromArgb(120, c));
+                Ui.Gem(g, x, y, Ui.S(6), c, s > 0 ? Ui.Light : Ui.Bronze);
+            }
+        }
+        TextRenderer.DrawText(g, Info, Ui.Body, new Rectangle(Ui.S(8), (int)y - Ui.S(4), Width - Ui.S(16), Ui.S(60)), Array.IndexOf(States, 3) >= 0 ? Ui.Ember : Ui.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis);
     }
     void PaintGems(Graphics g)
     {   // une gemme par box
@@ -279,7 +305,13 @@ class GDialog : Form
         FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = MinimizeBox = false; ShowInTaskbar = false; StartPosition = FormStartPosition.CenterParent; DoubleBuffered = true;
         Ui.DarkTitle(this); Body = new Canvas(); Body.BackColor = Ui.Leather; Controls.Add(Body); SetBody(w, h);
     }
-    public void SetBody(int w, int h) { ClientSize = new Size(Ui.S(w), Ui.S(h + H)); Body.SetBounds(0, Ui.S(H), Ui.S(w), Ui.S(h)); }
+    int full; // hauteur utile du contenu ; sur un petit ecran, le corps defile
+    public void SetBody(int w, int h)
+    {
+        full = h; int max = Screen.PrimaryScreen.WorkingArea.Height - Ui.S(H) - Ui.S(44), bh = Math.Min(Ui.S(h), max); bool cut = bh < Ui.S(h); int bw = Ui.S(w) + (cut ? SystemInformation.VerticalScrollBarWidth : 0);
+        ClientSize = new Size(bw, bh + Ui.S(H)); Body.SetBounds(0, Ui.S(H), bw, bh); Body.AutoScroll = cut; if (cut) Body.AutoScrollMinSize = new Size(0, Ui.S(h));
+    }
+    public int Full { get { return full; } }
     protected override void OnPaint(PaintEventArgs e)
     {
         Graphics g = e.Graphics; int h = Ui.S(H); Ui.Header(g, ClientSize.Width, h); g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -324,7 +356,7 @@ class GDialog : Form
     // Boutons de bas de fenetre. Le premier valide, le second annule.
     public GButton[] Buttons(string ok, string cancel)
     {
-        int w = (int)Math.Round(Body.Width / Ui.Scale), y = (int)Math.Round(Body.Height / Ui.Scale) - 48;
+        int w = (int)Math.Round((Body.Width - (Body.AutoScroll ? SystemInformation.VerticalScrollBarWidth : 0)) / Ui.Scale), y = full - 48;
         GButton a = Btn(ok, true, w - 20 - 130, y, 130), c = null; a.DialogResult = DialogResult.OK; AcceptButton = a; CancelButton = a;
         if (cancel != null) { c = Btn(cancel, false, w - 20 - 130 - 10 - 110, y, 110); c.DialogResult = DialogResult.Cancel; CancelButton = c; }
         ActiveControl = a; return new GButton[] { a, c };

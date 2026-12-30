@@ -71,10 +71,11 @@ class Toast : Form
         t.FormClosed += delegate { t.life.Stop(); open.Remove(t); Stack(s); };
     }
     public static void CloseFor(string head) { foreach (Toast t in open.ToArray()) if (t.head == head) t.Close(); }
+    public static Size Inset; // place laissee a la barre de L2 Hub, en haut et a droite
     static void Stack(Screen s)
     {
-        int y = s.WorkingArea.Top + Ui.S(118);
-        foreach (Toast t in open) { t.Location = new Point(s.WorkingArea.Right - t.Width - Ui.S(16), y); y += t.Height + Ui.S(8); }
+        int y = s.WorkingArea.Top + Inset.Height;
+        foreach (Toast t in open) { t.Location = new Point(s.WorkingArea.Right - t.Width - Inset.Width, y); y += t.Height + Ui.S(8); }
     }
     protected override void OnPaint(PaintEventArgs e)
     {

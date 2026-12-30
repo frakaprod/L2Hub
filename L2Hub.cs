@@ -83,6 +83,7 @@ class Config
     public int Delay = 5;
     public bool AutoRestart = true, Sounds = true, Alerts = true, AutoUpdate = true, Configured = false; // Configured : premiere configuration validee
     public const int Max = 12;
+    public int Bar = 0; // position de la barre : 0 haut, 1 bas, 2 gauche, 3 droite
     public int Count = 6, Cols = 3; // nombre de box et de box par ligne ; le nombre de lignes en decoule
     public int Rows { get { return RowsFor(Count, Cols); } }
     public static int RowsFor(int n, int cols) { return (n + cols - 1) / cols; }
@@ -119,6 +120,7 @@ class Config
                 else if (int.TryParse(v, out n))
                 {
                     if (k == "count") c.Count = Math.Max(1, Math.Min(Max, n));
+                    else if (k == "bar") c.Bar = Math.Max(0, Math.Min(3, n));
                     else if (k == "cols") c.Cols = Math.Max(1, Math.Min(Max, n));
                     else if (k == "delay") c.Delay = Math.Max(1, Math.Min(120, n));
                     else if (k == "hotkeys") old = true;
@@ -133,7 +135,7 @@ class Config
     public void Save()
     {
         List<string> l = new List<string>();
-        l.Add("path=" + Path); l.Add("args=" + Args); l.Add("delay=" + Delay); l.Add("count=" + Count); l.Add("cols=" + Cols);
+        l.Add("path=" + Path); l.Add("args=" + Args); l.Add("delay=" + Delay); l.Add("count=" + Count); l.Add("cols=" + Cols); l.Add("bar=" + Bar);
         l.Add("configured=" + (Configured ? "1" : "0")); l.Add("autorestart=" + (AutoRestart ? "1" : "0")); l.Add("sounds=" + (Sounds ? "1" : "0")); l.Add("alerts=" + (Alerts ? "1" : "0")); l.Add("autoupdate=" + (AutoUpdate ? "1" : "0"));
         for (int i = 0; i < Names.Length; i++) l.Add("name" + i + "=" + Names[i]);
         try { File.WriteAllLines(FileName, l.ToArray()); } catch (Exception) { }
@@ -331,7 +333,7 @@ class MainForm : Form
     bool grid = true; // true : les 6 miniatures ; false : une box en grand
     Queue<Box> queue = new Queue<Box>();
     DateTime lastLaunch = DateTime.MinValue;
-    Canvas area; HeaderBar bar; GButton back, plus; int barX; Timer anim = new Timer();
+    Canvas area; HeaderBar bar; GButton back, plus; List<GButton> buttons = new List<GButton>(); Timer anim = new Timer();
     
     Timer timer = new Timer();
     bool moving, minimized, exiting;
@@ -354,20 +356,20 @@ class MainForm : Form
         };
         area.Resize += delegate { LayoutSlots(); if (!moving) LayoutBoxes(); };
         area.MouseDown += delegate { if (!grid && Active != null) SwitchTo(Active); };
-        bar = new HeaderBar(); bar.Dock = DockStyle.Top; bar.Height = S(78); barX = S(190);
+        bar = new HeaderBar();
         AddButton("Tout lancer", true, delegate { foreach (Box b in boxes) if (b.Index < Cfg.Count) Enqueue(b); });
         plus = AddButton("+", false, delegate { OpenExtra(); }); plus.Font = Ui.Big; new ToolTip().SetToolTip(plus, "Ouvrir une box en plus, juste pour cette fois");
         back = AddButton("Retour à la grille", false, delegate { ShowGrid(); }); back.Enabled = false;
         AddButton("Réglages", false, delegate { Settings(); });
         AddButton("Tout fermer", false, delegate { if (AnyAlive() && Confirm("Fermer toutes les box ?")) { queue.Clear(); foreach (Box b in boxes) CloseBox(b); } });
-        bar.Left0 = barX; bar.Resize += delegate { RefreshTabs(); };
+        bar.Resize += delegate { RefreshTabs(); };
         bar.MouseClick += delegate(object o, MouseEventArgs e)
         {
             Tab t = bar.TabAt(e.Location); if (t == null) return; Box b = boxes[t.Box];
             if (e.Button == MouseButtons.Right) SlotMenu(b, bar, e.Location); else if (e.Button != MouseButtons.Left) return;
             else if (b.Ready) SwitchTo(b); else ShowGrid();
         };
-        Controls.Add(area); Controls.Add(bar);
+        PlaceBar(); Controls.Add(area); Controls.Add(bar);
         WindowState = FormWindowState.Maximized;
 
         for (int i = 0; i < N; i++)
@@ -388,9 +390,26 @@ class MainForm : Form
 
     GButton AddButton(string t, bool primary, EventHandler h)
     {
-        GButton b = new GButton(t, primary); b.Location = new Point(barX, (bar.Height - b.Height) / 2); b.TabStop = false; b.NoFocus(); b.Click += h; bar.Controls.Add(b);
-        barX += b.Width + S(10); return b;
+        GButton b = new GButton(t, primary); b.Tag = b.Width; buttons.Add(b); b.TabStop = false; b.NoFocus(); b.Click += h; bar.Controls.Add(b); return b;
     }
+    static readonly DockStyle[] Docks = { DockStyle.Top, DockStyle.Bottom, DockStyle.Left, DockStyle.Right };
+    static int BarSize(int side) { return side >= 2 ? S(178) : S(78); }
+    void PlaceBar()
+    {
+        int side = Cfg.Bar; bar.Side = side; bar.Dock = Docks[side]; if (side >= 2) bar.Width = BarSize(side); else bar.Height = BarSize(side);
+        int x = S(190), y = S(80);
+        foreach (GButton b in buttons)
+        {
+            if (side < 2) { b.Width = (int)b.Tag; b.Location = new Point(x, (BarSize(side) - b.Height) / 2); x += b.Width + S(10); }
+            else if (b == plus) { b.Width = S(38); b.Location = new Point(S(130), y - b.Height - S(8)); } // a cote de Tout lancer
+            else { b.Width = b == buttons[0] ? S(114) : S(158); b.Location = new Point(S(10), y); y += b.Height + S(8); }
+        }
+        bar.Left0 = side < 2 ? x : y + S(6);
+        Toast.Inset = new Size(side == 3 ? BarSize(3) + S(16) : S(16), side == 0 ? S(118) : S(44));
+        bar.Invalidate(); RefreshTabs();
+    }
+    // Zone laissee aux box pour une position de barre donnee (sert a l'apercu des reglages).
+    Size ViewFor(int side) { Size c = ClientSize; return side >= 2 ? new Size(Math.Max(1, c.Width - BarSize(side)), c.Height) : new Size(c.Width, Math.Max(1, c.Height - BarSize(side))); }
     int beat;
     bool InUse(Box b) { return b.Index < Cfg.Count || b.Extra; }
     int ShownCount { get { int n = 0; foreach (Box b in boxes) if (InUse(b)) n++; return n; } }
@@ -880,10 +899,13 @@ class MainForm : Form
     {
         int best = 1; for (int c = 2; c <= n; c++) if (ThumbSize(n, c, v).Width > ThumbSize(n, best, v).Width + 1) best = c; return best;
     }
-    static void PaintPreview(Graphics g, Rectangle r, Size v, int n, int cols)
+    static void PaintPreview(Graphics g, Rectangle r, Size v, int n, int cols, int side, int bar)
     {
         g.Clear(Ui.Leather); if (v.Width < 1 || v.Height < 1) return;
-        float k = Math.Min((r.Width - 1f) / v.Width, (r.Height - 1f) / v.Height); int W = (int)(v.Width * k), H = (int)(v.Height * k); Rectangle a = new Rectangle((r.Width - W) / 2, (r.Height - H) / 2, W, H);
+        bool vert = side >= 2; float tw0 = v.Width + (vert ? bar : 0), th0 = v.Height + (vert ? 0 : bar), k = Math.Min((r.Width - 1f) / tw0, (r.Height - 1f) / th0);
+        int W = (int)(v.Width * k), H = (int)(v.Height * k), B = Math.Max(4, (int)(bar * k)), X = (r.Width - (int)(tw0 * k)) / 2, Y = (r.Height - (int)(th0 * k)) / 2;
+        Rectangle a = new Rectangle(X + (side == 2 ? B : 0), Y + (side == 0 ? B : 0), W, H), strip = side == 0 ? new Rectangle(X, Y, W, B) : side == 1 ? new Rectangle(X, Y + H, W, B) : new Rectangle(side == 2 ? X : X + W, Y, B, H);
+        Ui.Leaf(g, strip, Ui.Gold, Color.FromArgb(150, 104, 44));
         using (SolidBrush b = new SolidBrush(Ui.Night)) g.FillRectangle(b, a);
         int rows = Config.RowsFor(n, cols); float gap = Math.Max(2, S(12) * k), w = (W - gap * (cols + 1)) / cols, h = (H - gap * (rows + 1)) / rows; SizeF t = ThumbSize(n, cols, v); float head = S(38) * k;
         for (int i = 0; i < n; i++)
@@ -899,11 +921,11 @@ class MainForm : Form
     void Settings()
     {
         bool first = !Cfg.Configured; int y = first ? 62 : 12;
-        using (GDialog f = new GDialog(first ? "Bienvenue" : "Réglages", 720, y + (first ? 508 : 634)))
+        using (GDialog f = new GDialog(first ? "Bienvenue" : "Réglages", 720, y + (first ? 556 : 622)))
         {
             if (first) f.Text0("Indique où se trouve ton jeu et règle le logiciel à ta façon.\nCette fenêtre ne s'affichera plus : tout reste modifiable avec le bouton « Réglages ».", 24, 10, 672, 44, Ui.Muted);
-            string[] labels = { "Fichier L2.exe (dossier system)", "Arguments (facultatif)", "Délai entre 2 lancements", "Nombre de box", "Nombre de lignes", "Box par ligne" };
-            for (int i = 0; i < labels.Length; i++) f.Text0(labels[i], 24, y + 8 + i * 44, 200, 24, Ui.Gold);
+            string[] labels = { "Fichier L2.exe (dossier system)", "Arguments (facultatif)", "Délai entre 2 lancements", "Nombre de box", "Nombre de lignes", "Box par ligne", "Position de la barre" };
+            for (int i = 0; i < labels.Length; i++) f.Text0(labels[i], 24, y + 8 + i * 44 + (i == 6 ? 38 : 0), 200, 24, Ui.Gold);
             TextBox path = f.Field(Cfg.Path, 230, y, 356, 34);
             GButton br = f.Btn("Parcourir", false, 594, y, 102);
             br.Click += delegate
@@ -916,8 +938,8 @@ class MainForm : Form
             Func<int> sec = delegate { int v; return int.TryParse(del.Text, out v) ? Math.Max(1, Math.Min(120, v)) : Cfg.Delay; };
             less.Click += delegate { del.Text = Math.Max(1, sec() - 1).ToString(); }; more.Click += delegate { del.Text = Math.Min(120, sec() + 1).ToString(); };
             // disposition : lignes et box par ligne s'ajustent l'une a l'autre pour que toutes les box tiennent
-            int count = Cfg.Count, cols = Cfg.Cols; Size view = area.ClientSize; TextBox[] names = new TextBox[N]; Label[] val = new Label[3]; MethodInvoker show = null;
-            Canvas pre = new Canvas(); f.Put(pre, 456, y + 92, 240, 160); pre.Paint += delegate(object o, PaintEventArgs e) { PaintPreview(e.Graphics, pre.ClientRectangle, view, count, cols); };
+            int count = Cfg.Count, cols = Cfg.Cols; int side = Cfg.Bar; Size view = ViewFor(side); TextBox[] names = new TextBox[N]; Label[] val = new Label[3]; MethodInvoker show = null;
+            Canvas pre = new Canvas(); f.Put(pre, 456, y + 92, 240, 160); pre.Paint += delegate(object o, PaintEventArgs e) { PaintPreview(e.Graphics, pre.ClientRectangle, view, count, cols, side, BarSize(side)); };
             Action<int, int> step = delegate(int what, int d)
             {
                 int rows = Config.RowsFor(count, cols);
@@ -933,21 +955,23 @@ class MainForm : Form
                 a.Click += delegate { step(what, -1); }; b.Click += delegate { step(what, 1); };
             }
             GButton best = f.Btn("Idéal pour mon écran", false, 456, y + 258, 240); best.Click += delegate { cols = BestCols(count, view); show(); };
-            f.Text0("Noms des box", 24, y + 288, 200, 24, Ui.Gold);
-            for (int i = 0; i < N; i++) { names[i] = f.Field(Cfg.Names[i], 24 + i % 4 * 170, y + 314 + i / 4 * 40, 162, 34); names[i].MaxLength = 40; }
+            GButton[] at = new GButton[4]; string[] where = { "Haut", "Bas", "Gauche", "Droite" };
+            for (int i = 0; i < 4; i++) { int w = i; at[i] = f.Btn(where[i], i == side, 230 + i * 118, y + 302, 112); at[i].Click += delegate { side = w; view = ViewFor(side); show(); }; }
+            f.Text0("Noms des box", 24, y + 346, 200, 24, Ui.Gold);
+            for (int i = 0; i < N; i++) { names[i] = f.Field(Cfg.Names[i], 24 + i % 4 * 170, y + 372 + i / 4 * 40, 162, 34); names[i].MaxLength = 40; }
             show = delegate
             {
                 val[0].Text = count.ToString(); val[1].Text = Config.RowsFor(count, cols).ToString(); val[2].Text = cols.ToString();
-                for (int i = 0; i < N; i++) names[i].Parent.Visible = i < count; pre.Invalidate();
+                for (int i = 0; i < N; i++) names[i].Parent.Visible = i < count; for (int i = 0; i < 4; i++) { at[i].Primary = i == side; at[i].Invalidate(); } pre.Invalidate();
             };
             show();
-            f.Text0("Version " + BuildInfo.Version, 24, y + (first ? 466 : 454), 200, 24, Ui.Muted);
-            GCheck au = new GCheck("Chercher les mises à jour au démarrage"); au.Checked = Cfg.AutoUpdate; if (!first) f.Put(au, 230, y + 448, 460, 28);
-            GCheck al = new GCheck("Me prévenir si une box se ferme ou se déconnecte"); al.Checked = Cfg.Alerts; if (!first) f.Put(al, 230, y + 478, 460, 28);
-            GCheck so = new GCheck("Son des alertes"); so.Checked = Cfg.Sounds; if (!first) f.Put(so, 230, y + 508, 460, 28);
-            GCheck ar = new GCheck("Relancer toute seule une box qui plante"); ar.Checked = Cfg.AutoRestart; if (!first) f.Put(ar, 230, y + 538, 460, 28);
+            f.Text0("Version " + BuildInfo.Version, first ? 24 : 206, y + (first ? 516 : 582), 160, 24, Ui.Muted);
+            GCheck au = new GCheck("Chercher les mises à jour au démarrage"); au.Checked = Cfg.AutoUpdate; if (!first) f.Put(au, 24, y + 496, 320, 28);
+            GCheck al = new GCheck("Me prévenir si une box se ferme ou se déconnecte"); al.Checked = Cfg.Alerts; if (!first) f.Put(al, 352, y + 496, 350, 28);
+            GCheck so = new GCheck("Son des alertes"); so.Checked = Cfg.Sounds; if (!first) f.Put(so, 352, y + 528, 350, 28);
+            GCheck ar = new GCheck("Relancer toute seule une box qui plante"); ar.Checked = Cfg.AutoRestart; if (!first) f.Put(ar, 24, y + 528, 320, 28);
             bool check = false;
-            if (!first) { GButton chk = f.Btn("Vérifier maintenant", false, 24, y + 586, 170); chk.Click += delegate { check = true; f.DialogResult = DialogResult.OK; }; }
+            if (!first) { GButton chk = f.Btn("Vérifier maintenant", false, 24, y + 574, 170); chk.Click += delegate { check = true; f.DialogResult = DialogResult.OK; }; }
             f.Buttons(first ? "Commencer" : "Enregistrer", first ? "Plus tard" : "Annuler"); f.ActiveControl = path;
             if (first)
                 f.FormClosing += delegate(object o, FormClosingEventArgs e)
@@ -956,12 +980,12 @@ class MainForm : Form
                     e.Cancel = true; Ui.Ask(f, "Choisis d'abord le fichier L2.exe de ton jeu (dossier system) avec « Parcourir ».", false); path.Focus();
                 };
             if (f.ShowDialog(this) != DialogResult.OK) return;
-            Cfg.Configured = true; Cfg.Count = count; Cfg.Cols = cols; foreach (Box b in boxes) b.Extra = b.Index >= count && (Busy(b) || b.Alert != null); // une box ouverte en trop reste, le temps de la partie
+            Cfg.Configured = true; Cfg.Count = count; Cfg.Cols = cols; Cfg.Bar = side; foreach (Box b in boxes) b.Extra = b.Index >= count && (Busy(b) || b.Alert != null); // une box ouverte en trop reste, le temps de la partie
             Cfg.Path = path.Text.Trim().Trim('"'); Cfg.Args = args.Text.Trim(); Cfg.Delay = sec(); Cfg.AutoUpdate = au.Checked; Cfg.Alerts = al.Checked; Cfg.Sounds = so.Checked; Cfg.AutoRestart = ar.Checked;
             if (!Cfg.Alerts) foreach (Box b in boxes) ClearAlert(b);
             for (int i = 0; i < N; i++) if (names[i].Text.Trim().Length > 0) Cfg.Names[i] = names[i].Text.Trim();
             Cfg.Save();
-            LayoutSlots(); foreach (Box b in boxes) b.Slot.Invalidate();
+            PlaceBar(); LayoutSlots(); foreach (Box b in boxes) b.Slot.Invalidate();
             if (check) CheckUpdate(true);
         }
     }
