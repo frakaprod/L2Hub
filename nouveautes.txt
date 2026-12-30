@@ -1,3 +1,2 @@
-- Alerte quand une box se ferme toute seule, perd la connexion au serveur ou ne répond plus : case rouge, son et notification par-dessus le jeu
-- Bouton « Relancer » directement dans l'alerte
-- Alertes et son désactivables dans les réglages
+- Passe d'une box à l'autre sans revenir à la grille : quand une box est ouverte, toutes les autres sont en miniatures en direct dans la barre du haut, avec leur nom. Un clic suffit.
+- Clic droit sur une miniature : fermer ou renommer la box

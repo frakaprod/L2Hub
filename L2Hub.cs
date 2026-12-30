@@ -322,12 +322,18 @@ class MainForm : Form
         };
         area.Resize += delegate { LayoutSlots(); if (!moving) LayoutBoxes(); };
         area.MouseDown += delegate { if (!grid && Active != null) SwitchTo(Active); };
-        bar = new HeaderBar(); bar.Dock = DockStyle.Top; bar.Height = S(60); barX = S(190);
+        bar = new HeaderBar(); bar.Dock = DockStyle.Top; bar.Height = S(78); barX = S(190);
         AddButton("Tout lancer", true, delegate { foreach (Box b in boxes) Enqueue(b); });
         back = AddButton("Retour à la grille", false, delegate { ShowGrid(); }); back.Enabled = false;
         AddButton("Réglages", false, delegate { Settings(); });
         AddButton("Tout fermer", false, delegate { if (AnyAlive() && Confirm("Fermer toutes les box ?")) { queue.Clear(); foreach (Box b in boxes) CloseBox(b); } });
-        bar.Left0 = barX;
+        bar.Left0 = barX; bar.Resize += delegate { RefreshTabs(); };
+        bar.MouseClick += delegate(object o, MouseEventArgs e)
+        {
+            Tab t = bar.TabAt(e.Location); if (t == null) return; Box b = boxes[t.Box];
+            if (e.Button == MouseButtons.Right) SlotMenu(b, bar, e.Location); else if (e.Button != MouseButtons.Left) return;
+            else if (b.Ready) SwitchTo(b); else ShowGrid();
+        };
         Controls.Add(area); Controls.Add(bar);
         WindowState = FormWindowState.Maximized;
 
@@ -337,8 +343,8 @@ class MainForm : Form
             SlotPanel p = new SlotPanel(); p.Box = b; p.Main = this; b.Slot = p;
             p.MouseClick += delegate(object o, MouseEventArgs e)
             {
-                if (e.Button == MouseButtons.Left) { if (p.MenuArea.Contains(e.Location)) SlotMenu(b, new Point(p.Width - S(20), p.HeaderH)); else if (b.Ready) SwitchTo(b); else if (b.Proc == null) Enqueue(b); }
-                else if (e.Button == MouseButtons.Right) SlotMenu(b, e.Location);
+                if (e.Button == MouseButtons.Left) { if (p.MenuArea.Contains(e.Location)) SlotMenu(b, p, new Point(p.Width - S(20), p.HeaderH)); else if (b.Ready) SwitchTo(b); else if (b.Proc == null) Enqueue(b); }
+                else if (e.Button == MouseButtons.Right) SlotMenu(b, p, e.Location);
             };
             p.Arm(delegate { Relaunch(b); }, delegate { ClearAlert(b); }); area.Controls.Add(p);
         }
@@ -502,7 +508,7 @@ class MainForm : Form
             if (b.Hwnd == IntPtr.Zero) FindWindow(b);
             if (b.Ready) { n++; UpdateThumb(b); }
         }
-        Watch(); string bad = "";
+        Watch(); RefreshTabs(); string bad = "";
         foreach (Box b in boxes) if (b.Alert != null) bad = Cfg.Names[b.Index] + " : " + b.Alert.ToLower();
         int[] st = new int[N]; for (int i = 0; i < N; i++) st[i] = boxes[i].Alert != null ? 3 : boxes[i].Ready ? 2 : Busy(boxes[i]) ? 1 : 0;
         bar.SetState(st, bad.Length > 0 ? bad : n == 0 && queue.Count == 0 ? "" : n + " / " + N + " en jeu" + (queue.Count > 0 ? ", " + queue.Count + " en attente" : ""));
@@ -657,9 +663,20 @@ class MainForm : Form
         try { b.Proc.PriorityClass = grid || b == Active ? ProcessPriorityClass.Normal : ProcessPriorityClass.BelowNormal; } catch (Exception) { }
     }
     static bool Settled(Box b) { return (DateTime.Now - b.AttachedAt).TotalSeconds > 10; }
+    // Onglets de la barre du haut : une miniature par box lancee, pour passer de l'une a l'autre sans la grille.
+    void RefreshTabs()
+    {
+        if (boxes[N - 1] == null) return;
+        List<Tab> l = new List<Tab>();
+        if (!grid) foreach (Box b in boxes) if (b.Proc != null || b.Alert != null || queue.Contains(b))
+        {
+            Tab t = new Tab(); t.Box = b.Index; t.Name = Cfg.Names[b.Index]; t.Active = b == Active; t.State = b.Alert != null ? 3 : b.Ready ? 2 : 1; l.Add(t);
+        }
+        if (bar.SetTabs(l)) foreach (Box b in boxes) if (b.Ready) UpdateThumb(b);
+    }
     void SetView(bool g)
     {
-        grid = g; back.Enabled = !g;
+        grid = g; back.Enabled = !g; RefreshTabs();
         foreach (Box x in boxes) { x.Slot.Visible = g; x.Slot.Invalidate(); if (x.Ready) { Prio(x); UpdateThumb(x); } }
         Text = g || Active == null ? "L2 Hub" : "L2 Hub – " + Cfg.Names[Active.Index];
         if (!minimized) LayoutBoxes();
@@ -730,12 +747,18 @@ class MainForm : Form
         int w = Math.Max(1, (int)(s.W * k)), h = Math.Max(1, (int)(s.H * k));
         b.Slot.View = new Rectangle(a.X + (a.Width - w) / 2, a.Y + (a.Height - h) / 2, w, h);
         if (b.Thumb == IntPtr.Zero) return;
-        Point o = PointToClient(b.Slot.PointToScreen(b.Slot.View.Location)); int x = o.X, y = o.Y;
+        Point o = PointToClient(b.Slot.PointToScreen(b.Slot.View.Location)); int x = o.X, y = o.Y; bool show = grid && b.Alert == null;
+        if (!grid)
+            foreach (Tab tab in bar.Tabs) if (tab.Box == b.Index)
+            {
+                Rectangle v = tab.View; k = Math.Min((double)v.Width / s.W, (double)v.Height / s.H); w = Math.Max(1, (int)(s.W * k)); h = Math.Max(1, (int)(s.H * k));
+                x = bar.Left + v.X + (v.Width - w) / 2; y = bar.Top + v.Y + (v.Height - h) / 2; show = b.Alert == null;
+            }
         Native.THUMB t = new Native.THUMB(); t.flags = 1 | 4 | 8;
-        t.dest.L = x; t.dest.T = y; t.dest.R = x + w; t.dest.B = y + h; t.opacity = 255; t.visible = grid && b.Alert == null ? 1 : 0;
+        t.dest.L = x; t.dest.T = y; t.dest.R = x + w; t.dest.B = y + h; t.opacity = 255; t.visible = show ? 1 : 0;
         Native.DwmUpdateThumbnailProperties(b.Thumb, ref t);
     }
-    void SlotMenu(Box b, Point at)
+    void SlotMenu(Box b, Control on, Point at)
     {
         ContextMenuStrip m = new ContextMenuStrip(); m.Renderer = new ToolStripProfessionalRenderer(new MenuColors()); m.Font = Ui.Body; m.ForeColor = Ui.Parchment; m.ShowImageMargin = false;
         if (b.Proc == null) m.Items.Add("Lancer", null, delegate { Enqueue(b); });
@@ -748,7 +771,7 @@ class MainForm : Form
                 if (f.ShowDialog(this) == DialogResult.OK && t.Text.Trim().Length > 0) { Cfg.Names[b.Index] = t.Text.Trim(); Cfg.Save(); b.Slot.Invalidate(); }
             }
         });
-        m.Show(b.Slot, at);
+        m.Show(on, at);
     }
 
     // ---------- Reglages ----------

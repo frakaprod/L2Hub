@@ -1,5 +1,6 @@
 // Habillage de L2 Hub : cuir sombre, or vieilli, titres graves.
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
@@ -14,7 +15,7 @@ static class Ui
         Bronze = Color.FromArgb(108, 80, 44), Gold = Color.FromArgb(212, 168, 86), Light = Color.FromArgb(250, 224, 158), Parchment = Color.FromArgb(236, 220, 188),
         Muted = Color.FromArgb(164, 142, 110), Ember = Color.FromArgb(232, 128, 48), Ink = Color.FromArgb(44, 27, 10), Alarm = Color.FromArgb(214, 62, 40), AlertBg = Color.FromArgb(46, 15, 11);
     public static float Scale = 1f;
-    public static Font Body, Big;
+    public static Font Body, Big, Tiny;
     public static Image Emblem; public static Icon Icon;
     static PrivateFontCollection fonts = new PrivateFontCollection();
     static FontFamily title;
@@ -29,7 +30,7 @@ static class Ui
     public static void Init()
     {
         using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) Scale = g.DpiX / 96f;
-        Body = new Font("Segoe UI", 9.5f); Big = new Font("Segoe UI", 14f);
+        Body = new Font("Segoe UI", 9.5f); Big = new Font("Segoe UI", 14f); Tiny = new Font("Segoe UI", 9f, FontStyle.Bold);
         Emblem = Image.FromStream(new MemoryStream(Res("emblem.png")));
         Icon = new Icon(new MemoryStream(Res("icon.ico")));
         try
@@ -192,8 +193,44 @@ class GButton : Button
     }
 }
 
+class Tab { public int Box, State; public string Name; public bool Active; public Rectangle Area, View; }
+
 class HeaderBar : Canvas
 {
+    // Onglets avec miniature en direct, affiches quand une box est ouverte.
+    public List<Tab> Tabs = new List<Tab>(); string key = ""; int hot = -1;
+    public bool SetTabs(List<Tab> l)
+    {
+        string k = Width + ""; foreach (Tab t in l) k += "|" + t.Box + "," + t.State + "," + t.Active + "," + t.Name;
+        if (k == key) return false;
+        key = k; Tabs = l; int gap = Ui.S(8), right = Width - Ui.S(12), room = right - Left0 - Ui.S(10);
+        int w = l.Count == 0 ? 0 : Math.Min(Ui.S(132), (room - gap * (l.Count - 1)) / l.Count), x = right - l.Count * (w + gap) + gap;
+        foreach (Tab t in l)
+        {
+            t.Area = new Rectangle(x, Ui.S(4), Math.Max(1, w), Height - Ui.S(11)); x += w + gap; int m = Ui.S(3), top = Ui.S(21);
+            t.View = new Rectangle(t.Area.X + m, t.Area.Y + top, Math.Max(1, t.Area.Width - 2 * m), Math.Max(1, t.Area.Height - top - m));
+        }
+        Invalidate(); return true;
+    }
+    public Tab TabAt(Point p) { foreach (Tab t in Tabs) if (t.Area.Contains(p)) return t; return null; }
+    void Hot(int i) { if (i != hot) { hot = i; Cursor = i < 0 ? Cursors.Default : Cursors.Hand; Invalidate(); } }
+    protected override void OnMouseMove(MouseEventArgs e) { Tab t = TabAt(e.Location); Hot(t == null ? -1 : t.Box); base.OnMouseMove(e); }
+    protected override void OnMouseLeave(EventArgs e) { Hot(-1); base.OnMouseLeave(e); }
+    void PaintTabs(Graphics g)
+    {
+        foreach (Tab t in Tabs)
+        {
+            bool h = t.Box == hot, bad = t.State == 3; Rectangle a = t.Area;
+            g.SmoothingMode = SmoothingMode.None;
+            Ui.Leaf(g, a, bad ? Color.FromArgb(120, 34, 22) : t.Active ? Color.FromArgb(112, 80, 40) : h ? Color.FromArgb(84, 60, 36) : Color.FromArgb(50, 36, 24), Color.FromArgb(26, 19, 14));
+            using (SolidBrush b = new SolidBrush(bad ? Ui.AlertBg : Color.FromArgb(10, 7, 5))) g.FillRectangle(b, t.View);
+            using (Pen p = new Pen(bad ? Ui.Alarm : t.Active ? Ui.Light : h ? Ui.Gold : Ui.Bronze, t.Active || bad ? Math.Max(2, Ui.S(2)) : 1)) g.DrawRectangle(p, a);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            Ui.Gem(g, a.X + Ui.S(10), a.Y + Ui.S(11), Ui.S(4), bad ? Ui.Alarm : t.State == 2 ? Color.FromArgb(120, 214, 120) : Ui.Ember, Ui.Light);
+            TextRenderer.DrawText(g, t.Name, Ui.Tiny, new Rectangle(a.X + Ui.S(17), a.Y + Ui.S(1), a.Width - Ui.S(19), Ui.S(20)), t.Active || h || bad ? Ui.Light : Ui.Parchment, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            if (t.State != 2) TextRenderer.DrawText(g, bad ? "Alerte" : "Chargement", Ui.Tiny, t.View, bad ? Ui.Light : Ui.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+        }
+    }
     public int[] States = new int[0]; public string Info = ""; // 0 eteinte, 1 chargement, 2 en jeu, 3 alerte
     public int Left0;
     public static void Back(Graphics g, int w, int h)
@@ -212,7 +249,12 @@ class HeaderBar : Canvas
         int m = Ui.S(44); g.InterpolationMode = InterpolationMode.HighQualityBicubic;
         g.DrawImage(Ui.Emblem, new Rectangle(Ui.S(10), (Height - m) / 2, m, m));
         using (Font f = Ui.Title(25)) Ui.GoldText(g, "L2 HUB", f, Ui.S(58), (Height - f.GetHeight(g)) / 2f);
-        // une gemme par box
+        if (Tabs.Count > 0) PaintTabs(g); else PaintGems(g);
+        using (SolidBrush b = new SolidBrush(Ui.Bronze)) g.FillRectangle(b, 0, Height - Math.Max(1, Ui.S(1)), Width, Math.Max(1, Ui.S(1)));
+        Ui.Rule(g, 0, Width, Height - Ui.S(2), false);
+    }
+    void PaintGems(Graphics g)
+    {   // une gemme par box
         float x = Width - Ui.S(20);
         for (int i = States.Length - 1; i >= 0; i--)
         {
@@ -223,8 +265,6 @@ class HeaderBar : Canvas
         int w = (int)x - Left0;
         bool bad = Array.IndexOf(States, 3) >= 0;
         if (w > Ui.S(60)) TextRenderer.DrawText(g, Info, Ui.Body, new Rectangle(Left0, 0, w, Height), bad ? Ui.Ember : Ui.Muted, TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
-        using (SolidBrush b = new SolidBrush(Ui.Bronze)) g.FillRectangle(b, 0, Height - Math.Max(1, Ui.S(1)), Width, Math.Max(1, Ui.S(1)));
-        Ui.Rule(g, 0, Width, Height - Ui.S(2), false);
     }
 }
 

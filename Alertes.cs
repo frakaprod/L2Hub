@@ -73,7 +73,7 @@ class Toast : Form
     public static void CloseFor(string head) { foreach (Toast t in open.ToArray()) if (t.head == head) t.Close(); }
     static void Stack(Screen s)
     {
-        int y = s.WorkingArea.Top + Ui.S(84);
+        int y = s.WorkingArea.Top + Ui.S(118);
         foreach (Toast t in open) { t.Location = new Point(s.WorkingArea.Right - t.Width - Ui.S(16), y); y += t.Height + Ui.S(8); }
     }
     protected override void OnPaint(PaintEventArgs e)
