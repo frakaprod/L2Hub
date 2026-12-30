@@ -6,4 +6,4 @@ set /p VER=<version.txt
 > BuildInfo.cs echo [assembly: System.Reflection.AssemblyVersion("%VER%.0")]
 >> BuildInfo.cs echo [assembly: System.Reflection.AssemblyFileVersion("%VER%.0")]
 >> BuildInfo.cs echo static class BuildInfo { public const string Version = "%VER%", Repo = "%~1", Api = "https://api.github.com", Dl = "https://github.com"; }
-"%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /win32manifest:L2Hub.manifest /win32icon:assets\icon.ico /resource:assets\emblem.png,emblem.png /resource:assets\icon.ico,icon.ico /resource:assets\Titre.ttf,titre.ttf /out:dist\L2Hub.exe L2Hub.cs Ui.cs BuildInfo.cs || exit /b 1
+"%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /win32manifest:L2Hub.manifest /win32icon:assets\icon.ico /resource:assets\emblem.png,emblem.png /resource:assets\icon.ico,icon.ico /resource:assets\Titre.ttf,titre.ttf /resource:assets\alerte.wav,alerte.wav /out:dist\L2Hub.exe L2Hub.cs Ui.cs Alertes.cs BuildInfo.cs || exit /b 1

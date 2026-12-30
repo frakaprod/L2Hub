@@ -12,9 +12,9 @@ static class Ui
 {
     public static readonly Color Night = Color.FromArgb(17, 12, 9), Leather = Color.FromArgb(33, 24, 17), Leather2 = Color.FromArgb(54, 39, 26),
         Bronze = Color.FromArgb(108, 80, 44), Gold = Color.FromArgb(212, 168, 86), Light = Color.FromArgb(250, 224, 158), Parchment = Color.FromArgb(236, 220, 188),
-        Muted = Color.FromArgb(164, 142, 110), Ember = Color.FromArgb(232, 128, 48), Ink = Color.FromArgb(44, 27, 10);
+        Muted = Color.FromArgb(164, 142, 110), Ember = Color.FromArgb(232, 128, 48), Ink = Color.FromArgb(44, 27, 10), Alarm = Color.FromArgb(214, 62, 40), AlertBg = Color.FromArgb(46, 15, 11);
     public static float Scale = 1f;
-    public static Font Body;
+    public static Font Body, Big;
     public static Image Emblem; public static Icon Icon;
     static PrivateFontCollection fonts = new PrivateFontCollection();
     static FontFamily title;
@@ -22,14 +22,14 @@ static class Ui
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int a, ref int v, int n);
 
     public static int S(int v) { return (int)Math.Round(v * Scale); }
-    static byte[] Res(string n)
+    public static byte[] Res(string n)
     {
         using (Stream s = typeof(Ui).Assembly.GetManifestResourceStream(n)) { byte[] b = new byte[s.Length]; int o = 0, k; while ((k = s.Read(b, o, b.Length - o)) > 0) o += k; return b; }
     }
     public static void Init()
     {
         using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) Scale = g.DpiX / 96f;
-        Body = new Font("Segoe UI", 9.5f);
+        Body = new Font("Segoe UI", 9.5f); Big = new Font("Segoe UI", 14f);
         Emblem = Image.FromStream(new MemoryStream(Res("emblem.png")));
         Icon = new Icon(new MemoryStream(Res("icon.ico")));
         try
@@ -175,7 +175,7 @@ class GButton : Button
     {
         Graphics g = e.Graphics;
         if (Parent is HeaderBar) { g.TranslateTransform(-Left, -Top); HeaderBar.Back(g, Parent.Width, Parent.Height); g.ResetTransform(); }
-        else g.Clear(Parent == null ? Ui.Leather : Parent.BackColor);
+        else g.Clear(Parent == null ? Ui.Leather : Parent is SlotPanel ? Ui.AlertBg : Parent.BackColor);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         Rectangle r = new Rectangle(1, 1, Width - 3, Height - 3);
         Color a, b, edge, fg;
@@ -194,7 +194,7 @@ class GButton : Button
 
 class HeaderBar : Canvas
 {
-    public int[] States = new int[0]; public string Info = ""; // 0 eteinte, 1 chargement, 2 en jeu
+    public int[] States = new int[0]; public string Info = ""; // 0 eteinte, 1 chargement, 2 en jeu, 3 alerte
     public int Left0;
     public static void Back(Graphics g, int w, int h)
     {
@@ -216,12 +216,13 @@ class HeaderBar : Canvas
         float x = Width - Ui.S(20);
         for (int i = States.Length - 1; i >= 0; i--)
         {
-            Color c = States[i] == 2 ? Color.FromArgb(120, 214, 120) : States[i] == 1 ? Ui.Ember : Color.FromArgb(44, 32, 22);
+            Color c = States[i] == 3 ? Ui.Alarm : States[i] == 2 ? Color.FromArgb(120, 214, 120) : States[i] == 1 ? Ui.Ember : Color.FromArgb(44, 32, 22);
             if (States[i] > 0) Ui.Glow(g, new RectangleF(x - Ui.S(13), Height / 2f - Ui.S(13), Ui.S(26), Ui.S(26)), Color.FromArgb(120, c));
             Ui.Gem(g, x, Height / 2f, Ui.S(6), c, States[i] > 0 ? Ui.Light : Ui.Bronze); x -= Ui.S(19);
         }
         int w = (int)x - Left0;
-        if (w > Ui.S(60)) TextRenderer.DrawText(g, Info, Ui.Body, new Rectangle(Left0, 0, w, Height), Ui.Muted, TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+        bool bad = Array.IndexOf(States, 3) >= 0;
+        if (w > Ui.S(60)) TextRenderer.DrawText(g, Info, Ui.Body, new Rectangle(Left0, 0, w, Height), bad ? Ui.Ember : Ui.Muted, TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
         using (SolidBrush b = new SolidBrush(Ui.Bronze)) g.FillRectangle(b, 0, Height - Math.Max(1, Ui.S(1)), Width, Math.Max(1, Ui.S(1)));
         Ui.Rule(g, 0, Width, Height - Ui.S(2), false);
     }

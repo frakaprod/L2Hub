@@ -1,2 +1,3 @@
-- Correction : fermer une box n'affiche plus « L2 a cessé de fonctionner »
-- Les bandes noires autour du jeu, dans la grille, sont remplacées par un cadre cuir et or
+- Alerte quand une box se ferme toute seule, perd la connexion au serveur ou ne répond plus : case rouge, son et notification par-dessus le jeu
+- Bouton « Relancer » directement dans l'alerte
+- Alertes et son désactivables dans les réglages
