@@ -1,3 +1,4 @@
-- Délai entre deux lancements : 5 secondes par défaut
-- Raccourcis clavier supprimés
-- Option de taille des box supprimée : une box ouverte remplit toujours la fenêtre
+- Nouvelle interface dans l’esprit de Lineage 2 : cuir, or et blasons
+- Nouvelle icône
+- Fenêtres de réglages, de mise à jour et installateur assortis
+- Menu « … » sur chaque box pour la lancer, la fermer ou la renommer

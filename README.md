@@ -7,3 +7,5 @@ L2 Hub ne modifie pas le jeu, ne lit pas sa mémoire et n'envoie aucune touche a
 **Installation :** télécharge `L2Hub-Setup.exe` dans la dernière [release](../../releases/latest).
 
 **Publier une mise à jour :** change le numéro dans `version.txt`, décris les changements dans `nouveautes.txt`, puis envoie sur `main`. GitHub fabrique l'installateur et publie la version ; les joueurs sont prévenus au prochain lancement.
+
+Police des titres : Cinzel, licence SIL Open Font (`assets/Cinzel-OFL.txt`).

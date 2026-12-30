@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Net;
 using System.Reflection;
@@ -199,25 +200,53 @@ class Box
     public bool Ready { get { return Hwnd != IntPtr.Zero && Native.IsWindow(Hwnd); } }
 }
 
-class SlotPanel : Panel
+class SlotPanel : Canvas
 {
-    public Box Box; public MainForm Main;
-    public SlotPanel() { DoubleBuffered = true; ResizeRedraw = true; Cursor = Cursors.Hand; }
-    public int HeaderH { get { return Main.S(24); } }
+    public Box Box; public MainForm Main; bool hot; public int Spin;
+    public SlotPanel() { Cursor = Cursors.Hand; BackColor = Ui.Night; }
+    public int HeaderH { get { return Ui.S(38); } }
     public Rectangle ThumbArea
     {
-        get { int m = Main.S(3); return new Rectangle(m, HeaderH, Math.Max(1, Width - 2 * m), Math.Max(1, Height - HeaderH - m)); }
+        get { int m = Ui.S(8); return new Rectangle(m, HeaderH, Math.Max(1, Width - 2 * m), Math.Max(1, Height - HeaderH - m)); }
     }
+    public Rectangle MenuArea { get { return new Rectangle(Width - Ui.S(40), 0, Ui.S(40), HeaderH); } }
+    public Rectangle SpinArea { get { Rectangle t = ThumbArea; int k = Ui.S(96); return new Rectangle(t.X + (t.Width - k) / 2, t.Y + t.Height / 2 - k / 2 - Ui.S(18), k, k); } }
+    protected override void OnMouseEnter(EventArgs e) { hot = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { hot = false; Invalidate(); base.OnMouseLeave(e); }
     protected override void OnPaint(PaintEventArgs e)
     {
-        bool act = Main.Active == Box && Box.Ready; // derniere box jouee
-        using (SolidBrush b = new SolidBrush(act ? Color.FromArgb(196, 148, 58) : Color.FromArgb(48, 50, 58))) e.Graphics.FillRectangle(b, ClientRectangle);
-        using (SolidBrush b = new SolidBrush(Color.FromArgb(18, 19, 23))) e.Graphics.FillRectangle(b, ThumbArea);
-        Color fg = act ? Color.Black : Color.Gainsboro;
-        TextFormatFlags f = TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
-        TextRenderer.DrawText(e.Graphics, (Box.Index + 1) + "  " + Main.Cfg.Names[Box.Index], Font, new Rectangle(Main.S(6), 0, Width - Main.S(12), HeaderH), fg, f);
+        Graphics g = e.Graphics; bool act = Main.Active == Box && Box.Ready; // derniere box jouee
+        Rectangle all = new Rectangle(0, 0, Width - 1, Height - 1), t = ThumbArea;
+        Ui.Leaf(g, ClientRectangle, act ? Color.FromArgb(84, 58, 30) : hot ? Color.FromArgb(66, 47, 30) : Color.FromArgb(50, 36, 24), Color.FromArgb(26, 19, 14));
+        using (SolidBrush b = new SolidBrush(Color.FromArgb(12, 8, 6))) g.FillRectangle(b, t);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
         if (!Box.Ready)
-            TextRenderer.DrawText(e.Graphics, Main.SlotText(Box), Font, ThumbArea, Color.Gray, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak);
+        {
+            g.SetClip(t);
+            Ui.Glow(g, new RectangleF(t.X - t.Width * .1f, t.Y - t.Height * .25f, t.Width * 1.2f, t.Height * 1.5f), Color.FromArgb(hot ? 130 : 80, 150, 84, 34)); Ui.Grain(g, t);
+            Rectangle k = SpinArea; bool wait = Main.Busy(Box);
+            Ui.Ghost(g, k, hot || wait ? .95f : .38f);
+            if (wait)
+                using (Pen p = new Pen(Ui.Gold, 3 * Ui.Scale)) { Rectangle o = Rectangle.Inflate(k, Ui.S(12), Ui.S(12)); g.DrawArc(p, o, Spin, 80); g.DrawArc(p, o, Spin + 180, 80); }
+            Rectangle x = new Rectangle(t.X, k.Bottom + Ui.S(16), t.Width, Ui.S(30));
+            TextRenderer.DrawText(g, Main.SlotText(Box), Ui.Body, x, hot || wait ? Ui.Light : Ui.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.Top);
+            g.ResetClip();
+        }
+        using (Pen p = new Pen(Color.FromArgb(70, 50, 30))) g.DrawRectangle(p, t.X - 1, t.Y - 1, t.Width + 1, t.Height + 1);
+        using (Pen p = new Pen(act ? Ui.Gold : hot ? Color.FromArgb(160, 122, 64) : Ui.Bronze, act ? 2 * Ui.Scale : 1)) g.DrawRectangle(p, all);
+        Ui.Corners(g, all, act || hot ? Ui.Light : Ui.Gold);
+        // numero dans une gemme, puis nom
+        float cy = HeaderH / 2f + Ui.S(1), cx = Ui.S(27);
+        Ui.Gem(g, cx, cy, Ui.S(13), act ? Color.FromArgb(150, 48, 30) : Color.FromArgb(74, 26, 18), Ui.Gold);
+        TextRenderer.DrawText(g, (Box.Index + 1).ToString(), Ui.Body, new Rectangle((int)cx - Ui.S(14), (int)cy - Ui.S(14), Ui.S(29), Ui.S(28)), Ui.Light, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        using (Font f = Ui.Title(15))
+        using (StringFormat sf = new StringFormat(StringFormatFlags.NoWrap))
+        using (SolidBrush b = new SolidBrush(act ? Ui.Light : Ui.Parchment))
+        {
+            sf.Trimming = StringTrimming.EllipsisCharacter; g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias; float h = f.GetHeight(g);
+            g.DrawString(Main.Cfg.Names[Box.Index], f, b, new RectangleF(Ui.S(46), cy - h / 2, Math.Max(1, Width - Ui.S(46 + 44)), h + 2), sf);
+        }
+        using (SolidBrush b = new SolidBrush(hot ? Ui.Light : Ui.Muted)) for (int i = 0; i < 3; i++) g.FillEllipse(b, Width - Ui.S(33) + i * Ui.S(7), cy - Ui.S(2), Ui.S(4), Ui.S(4));
     }
 }
 
@@ -230,33 +259,35 @@ class MainForm : Form
     bool grid = true; // true : les 6 miniatures ; false : une box en grand
     Queue<Box> queue = new Queue<Box>();
     DateTime lastLaunch = DateTime.MinValue;
-    Panel area; FlowLayoutPanel bar; Label status;
+    Canvas area; HeaderBar bar; GButton back; int barX; Timer anim = new Timer();
     
     Timer timer = new Timer();
     bool moving, minimized, exiting;
     Size sizeAtMove;
     IntPtr hook; Native.WinEventProc hookProc;
-    float scale = 1f;
-
-    public int S(int v) { return (int)Math.Round(v * scale); }
+    static int S(int v) { return Ui.S(v); }
 
     public MainForm()
     {
-        using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96f;
-        Text = "L2 Hub"; Font = new Font("Segoe UI", 9f); BackColor = Color.FromArgb(28, 29, 34); ForeColor = Color.Gainsboro;
+        Text = "L2 Hub"; Font = Ui.Body; BackColor = Ui.Night; ForeColor = Ui.Parchment; Ui.DarkTitle(this);
         AutoScaleMode = AutoScaleMode.None; StartPosition = FormStartPosition.CenterScreen; MinimumSize = new Size(S(800), S(520));
         Rectangle wa = Screen.PrimaryScreen.WorkingArea;
         Size = new Size(Math.Min(S(1500), wa.Width - S(40)), Math.Min(S(900), wa.Height - S(40)));
 
-        area = new Panel(); area.Dock = DockStyle.Fill; area.BackColor = Color.FromArgb(18, 19, 23);
+        area = new Canvas(); area.Dock = DockStyle.Fill; area.BackColor = Ui.Night;
+        area.Paint += delegate(object o, PaintEventArgs e)
+        {
+            Ui.Leaf(e.Graphics, area.ClientRectangle, Color.FromArgb(28, 20, 14), Color.FromArgb(11, 8, 6));
+            Ui.Glow(e.Graphics, new RectangleF(-area.Width * .1f, -area.Height * .4f, area.Width * 1.2f, area.Height * 1.3f), Color.FromArgb(60, 170, 92, 36)); Ui.Grain(e.Graphics, area.ClientRectangle);
+        };
         area.Resize += delegate { LayoutSlots(); if (!moving) LayoutBoxes(); };
         area.MouseDown += delegate { if (!grid && Active != null) SwitchTo(Active); };
-        bar = new FlowLayoutPanel(); bar.Dock = DockStyle.Top; bar.Height = S(40); bar.Padding = new Padding(S(4)); bar.WrapContents = false;
-        AddButton("▶ Tout lancer", delegate { foreach (Box b in boxes) Enqueue(b); });
-        AddButton("Retour à la grille", delegate { ShowGrid(); });
-        AddButton("Réglages", delegate { Settings(); });
-        AddButton("Tout fermer", delegate { if (AnyAlive() && Confirm("Fermer toutes les box ?")) { queue.Clear(); foreach (Box b in boxes) CloseBox(b); } });
-        status = new Label(); status.AutoSize = true; status.Margin = new Padding(S(10), S(8), 0, 0); status.ForeColor = Color.Gray; bar.Controls.Add(status);
+        bar = new HeaderBar(); bar.Dock = DockStyle.Top; bar.Height = S(60); barX = S(190);
+        AddButton("Tout lancer", true, delegate { foreach (Box b in boxes) Enqueue(b); });
+        back = AddButton("Retour à la grille", false, delegate { ShowGrid(); }); back.Enabled = false;
+        AddButton("Réglages", false, delegate { Settings(); });
+        AddButton("Tout fermer", false, delegate { if (AnyAlive() && Confirm("Fermer toutes les box ?")) { queue.Clear(); foreach (Box b in boxes) CloseBox(b); } });
+        bar.Left0 = barX;
         Controls.Add(area); Controls.Add(bar);
         WindowState = FormWindowState.Maximized;
 
@@ -266,20 +297,24 @@ class MainForm : Form
             SlotPanel p = new SlotPanel(); p.Box = b; p.Main = this; b.Slot = p;
             p.MouseClick += delegate(object o, MouseEventArgs e)
             {
-                if (e.Button == MouseButtons.Left) { if (b.Ready) SwitchTo(b); else if (b.Proc == null) Enqueue(b); }
+                if (e.Button == MouseButtons.Left) { if (p.MenuArea.Contains(e.Location)) SlotMenu(b, new Point(p.Width - S(20), p.HeaderH)); else if (b.Ready) SwitchTo(b); else if (b.Proc == null) Enqueue(b); }
                 else if (e.Button == MouseButtons.Right) SlotMenu(b, e.Location);
             };
             area.Controls.Add(p);
         }
         timer.Interval = 400; timer.Tick += delegate { Tick(); };
+        anim.Interval = 40; anim.Tick += delegate { if (grid && !minimized) foreach (Box b in boxes) if (!b.Ready && Busy(b)) { b.Slot.Spin = (b.Slot.Spin + 6) % 360; b.Slot.Invalidate(Rectangle.Inflate(b.Slot.SpinArea, S(16), S(16))); } };
+        anim.Start();
     }
 
-    Button AddButton(string t, EventHandler h)
+    GButton AddButton(string t, bool primary, EventHandler h)
     {
-        Button b = new Button(); b.Text = t; b.AutoSize = true; b.Height = S(30); b.FlatStyle = FlatStyle.Flat; b.BackColor = Color.FromArgb(48, 50, 58);
-        b.FlatAppearance.BorderSize = 0; b.TabStop = false; b.Click += h; bar.Controls.Add(b); return b;
+        GButton b = new GButton(t, primary); b.Location = new Point(barX, (bar.Height - b.Height) / 2); b.TabStop = false; b.Click += h; bar.Controls.Add(b);
+        barX += b.Width + S(10); return b;
     }
-    bool Confirm(string t) { return MessageBox.Show(this, t, "L2 Hub", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes; }
+    public bool Busy(Box b) { return b.Proc != null || queue.Contains(b); }
+    bool Confirm(string t) { return Ui.Ask(this, t, true); }
+    void Say(string t) { Ui.Ask(this, t, false); }
     bool AnyAlive() { foreach (Box b in boxes) if (b.Proc != null) return true; return false; }
 
     protected override void OnShown(EventArgs e)
@@ -299,7 +334,7 @@ class MainForm : Form
     bool ready, checking; Updater pending;
     void CheckUpdate(bool manual)
     {
-        if (!Updater.Configured) { if (manual) MessageBox.Show(this, "Les mises à jour ne sont pas encore activées dans cette version.", "L2 Hub"); return; }
+        if (!Updater.Configured) { if (manual) Say("Les mises à jour ne sont pas encore activées dans cette version."); return; }
         if (checking) return;
         checking = true;
         Thread t = new Thread(delegate()
@@ -311,7 +346,7 @@ class MainForm : Form
                 {
                     checking = false;
                     if (found) pending = u;
-                    else if (manual) MessageBox.Show(this, u.Error == null ? "Tu as déjà la dernière version (" + BuildInfo.Version + ")." : "Vérification impossible : " + u.Error + ".", "L2 Hub");
+                    else if (manual) Say(u.Error == null ? "Tu as déjà la dernière version (" + BuildInfo.Version + ")." : "Vérification impossible : " + u.Error + ".");
                 });
             }
             catch (Exception) { }
@@ -320,15 +355,12 @@ class MainForm : Form
     }
     void ShowUpdate(Updater u)
     {
-        using (Form f = Dialog("Mise à jour disponible", 440, 260))
+        using (GDialog f = new GDialog("Mise à jour disponible", 480, 300))
         {
-            Label l = new Label(); l.SetBounds(S(16), S(14), S(408), S(58));
-            l.Text = "L2 Hub " + u.Latest + " est disponible (tu as la " + BuildInfo.Version + ").\nMets le logiciel à jour pour continuer avec la dernière version." + (AnyAlive() ? "\nTes box ouvertes seront fermées." : "");
-            TextBox n = new TextBox(); n.Multiline = true; n.ReadOnly = true; n.ScrollBars = ScrollBars.Vertical; n.TabStop = false; n.SetBounds(S(16), S(78), S(408), S(110));
-            n.Text = (u.Notes.Length > 0 ? u.Notes : "Améliorations et corrections.").Replace("\n", Environment.NewLine);
-            ProgressBar pb = new ProgressBar(); pb.SetBounds(S(16), S(196), S(408), S(10)); pb.Visible = false;
-            Button go = new Button(); go.Text = "Mettre à jour"; go.SetBounds(S(304), S(216), S(120), S(30));
-            Button later = new Button(); later.Text = "Plus tard"; later.DialogResult = DialogResult.Cancel; later.SetBounds(S(206), S(216), S(90), S(30));
+            f.Text0("L2 Hub " + u.Latest + " est disponible (tu as la " + BuildInfo.Version + ").\nMets le logiciel à jour pour profiter de la dernière version." + (AnyAlive() ? "\nTes box ouvertes seront fermées." : ""), 24, 12, 432, 62, Ui.Parchment);
+            TextBox n = f.Field((u.Notes.Length > 0 ? u.Notes : "Améliorations et corrections.").Replace("\n", Environment.NewLine), 24, 80, 432, 142); n.ReadOnly = true; n.TabStop = false;
+            GBar pb = new GBar(); f.Put(pb, 24, 232, 432, 10); pb.Visible = false;
+            GButton[] bs = f.Buttons("Mettre à jour", "Plus tard"); GButton go = bs[0], later = bs[1]; go.DialogResult = DialogResult.None;
             bool busy = false; string file = null;
             f.FormClosing += delegate(object o, FormClosingEventArgs e) { if (busy) e.Cancel = true; };
             go.Click += delegate
@@ -343,12 +375,11 @@ class MainForm : Form
                     {
                         busy = false;
                         if (err == null) { f.DialogResult = DialogResult.OK; return; }
-                        go.Enabled = later.Enabled = true; go.Text = "Réessayer"; pb.Visible = false; MessageBox.Show(f, "Mise à jour impossible :\n" + err, "L2 Hub");
+                        go.Enabled = later.Enabled = true; go.Text = "Réessayer"; pb.Visible = false; Ui.Ask(f, "Mise à jour impossible :\n" + err, false);
                     });
                 });
                 t.IsBackground = true; t.Start();
             };
-            f.Controls.AddRange(new Control[] { l, go, later, n, pb }); f.ActiveControl = go; f.AcceptButton = go; f.CancelButton = later;
             if (f.ShowDialog(this) != DialogResult.OK) return;
             updating = true; setup = file; Close();
         }
@@ -396,7 +427,7 @@ class MainForm : Form
         catch (Exception ex)
         {
             b.Proc = null; queue.Clear();
-            MessageBox.Show(this, "Impossible de lancer le jeu :\n" + ex.Message, "L2 Hub");
+            Say("Impossible de lancer le jeu :\n" + ex.Message);
         }
         foreach (Box x in boxes) x.Slot.Invalidate();
     }
@@ -404,7 +435,7 @@ class MainForm : Form
     {
         if (b.Proc != null) return "Chargement…";
         if (queue.Contains(b)) return "En attente…";
-        return "Clic pour lancer";
+        return "Cliquer pour lancer";
     }
 
     void Tick()
@@ -427,7 +458,8 @@ class MainForm : Form
             if (b.Hwnd == IntPtr.Zero) FindWindow(b);
             if (b.Ready) { n++; UpdateThumb(b); }
         }
-        status.Text = n + "/" + N + " box" + (queue.Count > 0 ? "  –  " + queue.Count + " en attente" : "");
+        int[] st = new int[N]; for (int i = 0; i < N; i++) st[i] = boxes[i].Ready ? 2 : Busy(boxes[i]) ? 1 : 0;
+        bar.SetState(st, n == 0 && queue.Count == 0 ? "" : n + " / " + N + " en jeu" + (queue.Count > 0 ? ", " + queue.Count + " en attente" : ""));
         if (!moving && !minimized) LayoutBoxes();
         if (pending != null && ready && Enabled && grid && !minimized) { Updater u = pending; pending = null; BeginInvoke((MethodInvoker)delegate { ShowUpdate(u); }); }
         IntPtr fg = Native.GetForegroundWindow();
@@ -533,7 +565,7 @@ class MainForm : Form
     static bool Settled(Box b) { return (DateTime.Now - b.AttachedAt).TotalSeconds > 10; }
     void SetView(bool g)
     {
-        grid = g;
+        grid = g; back.Enabled = !g;
         foreach (Box x in boxes) { x.Slot.Visible = g; x.Slot.Invalidate(); if (x.Ready) { Prio(x); UpdateThumb(x); } }
         Text = g || Active == null ? "L2 Hub" : "L2 Hub – " + Cfg.Names[Active.Index];
         if (!minimized) LayoutBoxes();
@@ -590,7 +622,7 @@ class MainForm : Form
     void LayoutSlots()
     {
         if (boxes[N - 1] == null) return;
-        int g = S(6), w = (area.ClientSize.Width - g * (Cols + 1)) / Cols, h = (area.ClientSize.Height - g * (Rows + 1)) / Rows;
+        int g = S(12), w = (area.ClientSize.Width - g * (Cols + 1)) / Cols, h = (area.ClientSize.Height - g * (Rows + 1)) / Rows;
         foreach (Box b in boxes) b.Slot.SetBounds(g + b.Index % Cols * (w + g), g + b.Index / Cols * (h + g), Math.Max(S(60), w), Math.Max(S(60), h));
         foreach (Box b in boxes) if (b.Ready) UpdateThumb(b);
     }
@@ -608,14 +640,14 @@ class MainForm : Form
     }
     void SlotMenu(Box b, Point at)
     {
-        ContextMenuStrip m = new ContextMenuStrip();
+        ContextMenuStrip m = new ContextMenuStrip(); m.Renderer = new ToolStripProfessionalRenderer(new MenuColors()); m.Font = Ui.Body; m.ForeColor = Ui.Parchment; m.ShowImageMargin = false;
         if (b.Proc == null) m.Items.Add("Lancer", null, delegate { Enqueue(b); });
         else m.Items.Add("Fermer cette box", null, delegate { if (Confirm("Fermer " + Cfg.Names[b.Index] + " ?")) CloseBox(b); });
         m.Items.Add("Renommer…", null, delegate
         {
-            using (Form f = Dialog("Renommer", 320, 110))
+            using (GDialog f = new GDialog("Renommer", 380, 112))
             {
-                TextBox t = new TextBox(); t.Text = Cfg.Names[b.Index]; t.SetBounds(S(12), S(14), S(296), S(24)); f.Controls.Add(t); OkButton(f);
+                TextBox t = f.Field(Cfg.Names[b.Index], 24, 14, 332, 34); t.MaxLength = 40; f.Buttons("OK", "Annuler"); f.ActiveControl = t; t.SelectAll();
                 if (f.ShowDialog(this) == DialogResult.OK && t.Text.Trim().Length > 0) { Cfg.Names[b.Index] = t.Text.Trim(); Cfg.Save(); b.Slot.Invalidate(); }
             }
         });
@@ -623,55 +655,41 @@ class MainForm : Form
     }
 
     // ---------- Reglages ----------
-    Form Dialog(string title, int w, int h)
-    {
-        Form f = new Form(); f.Text = title; f.Font = Font; f.AutoScaleMode = AutoScaleMode.None; f.FormBorderStyle = FormBorderStyle.FixedDialog; f.MaximizeBox = f.MinimizeBox = false;
-        f.ShowInTaskbar = false; f.StartPosition = FormStartPosition.CenterParent; f.ClientSize = new Size(S(w), S(h)); return f;
-    }
-    void OkButton(Form f)
-    {
-        Button ok = new Button(); ok.Text = "OK"; ok.DialogResult = DialogResult.OK; ok.SetBounds(f.ClientSize.Width - S(102), f.ClientSize.Height - S(42), S(90), S(30)); f.Controls.Add(ok); f.AcceptButton = ok;
-    }
     void Settings()
     {
-        bool first = !Cfg.Configured; int top = first ? 64 : 0;
-        using (Form f = Dialog(first ? "Première configuration" : "Réglages", 560, 394))
+        bool first = !Cfg.Configured; int y = first ? 62 : 12;
+        using (GDialog f = new GDialog(first ? "Bienvenue" : "Réglages", 600, y + 372))
         {
-            string[] labels = { "Fichier L2.exe (dossier system)", "Arguments (facultatif)", "Délai entre 2 lancements (s)", "Noms des box" };
-            for (int i = 0; i < labels.Length; i++) { Label l = new Label(); l.Text = labels[i]; l.SetBounds(S(16), S(19 + i * 40), S(200), S(22)); f.Controls.Add(l); }
-            TextBox path = new TextBox(); path.Text = Cfg.Path; path.SetBounds(S(220), S(16), S(230), S(24));
-            Button br = new Button(); br.Text = "Parcourir"; br.SetBounds(S(456), S(14), S(88), S(28));
+            if (first) f.Text0("Indique où se trouve ton jeu et règle le logiciel à ta façon.\nCette fenêtre ne s'affichera plus : tout reste modifiable avec le bouton « Réglages ».", 24, 10, 552, 44, Ui.Muted);
+            string[] labels = { "Fichier L2.exe (dossier system)", "Arguments (facultatif)", "Délai entre 2 lancements", "Noms des box" };
+            for (int i = 0; i < labels.Length; i++) f.Text0(labels[i], 24, y + 8 + i * 44, 200, 24, Ui.Gold);
+            TextBox path = f.Field(Cfg.Path, 230, y, 236, 34);
+            GButton br = f.Btn("Parcourir", false, 474, y, 102);
             br.Click += delegate
             {
                 using (OpenFileDialog d = new OpenFileDialog()) { d.Filter = "Client Lineage 2 (*.exe)|*.exe"; if (d.ShowDialog(f) == DialogResult.OK) path.Text = d.FileName; }
             };
-            TextBox args = new TextBox(); args.Text = Cfg.Args; args.SetBounds(S(220), S(56), S(324), S(24));
-            NumericUpDown del = new NumericUpDown(); del.Minimum = 1; del.Maximum = 120; del.Value = Cfg.Delay; del.SetBounds(S(220), S(96), S(70), S(24));
+            TextBox args = f.Field(Cfg.Args, 230, y + 44, 346, 34);
+            GButton less = f.Btn("–", false, 230, y + 88, 34); TextBox del = f.Field(Cfg.Delay.ToString(), 270, y + 88, 56, 34); GButton more = f.Btn("+", false, 332, y + 88, 34);
+            del.TextAlign = HorizontalAlignment.Center; del.MaxLength = 3; f.Text0("secondes", 376, y + 96, 120, 24, Ui.Muted);
+            Func<int> sec = delegate { int v; return int.TryParse(del.Text, out v) ? Math.Max(1, Math.Min(120, v)) : Cfg.Delay; };
+            less.Click += delegate { del.Text = Math.Max(1, sec() - 1).ToString(); }; more.Click += delegate { del.Text = Math.Min(120, sec() + 1).ToString(); };
             TextBox[] names = new TextBox[N];
-            for (int i = 0; i < N; i++) { names[i] = new TextBox(); names[i].Text = Cfg.Names[i]; names[i].MaxLength = 40; names[i].SetBounds(S(220 + i % 2 * 166), S(136 + i / 2 * 34), S(158), S(24)); f.Controls.Add(names[i]); }
-            Label ver = new Label(); ver.Text = "Version " + BuildInfo.Version; ver.SetBounds(S(16), S(265), S(200), S(22));
-            CheckBox au = new CheckBox(); au.Text = "Chercher les mises à jour au démarrage"; au.Checked = Cfg.AutoUpdate; au.SetBounds(S(220), S(262), S(324), S(24));
-            Button chk = new Button(); chk.Text = "Vérifier maintenant"; chk.SetBounds(S(220), S(294), S(158), S(30)); bool check = false;
-            chk.Click += delegate { check = true; f.DialogResult = DialogResult.OK; };
-            chk.Visible = !first;
-            f.Controls.AddRange(new Control[] { path, br, args, del, ver, au, chk }); OkButton(f);
-            Button no = new Button(); no.Text = "Annuler"; no.DialogResult = DialogResult.Cancel; no.SetBounds(f.ClientSize.Width - S(200), f.ClientSize.Height - S(42), S(90), S(30)); f.Controls.Add(no); f.CancelButton = no; f.ActiveControl = path;
+            for (int i = 0; i < N; i++) { names[i] = f.Field(Cfg.Names[i], 230 + i % 2 * 178, y + 132 + i / 2 * 42, 168, 34); names[i].MaxLength = 40; }
+            f.Text0("Version " + BuildInfo.Version, 24, y + 276, 200, 24, Ui.Muted);
+            GCheck au = new GCheck("Chercher les mises à jour au démarrage"); au.Checked = Cfg.AutoUpdate; f.Put(au, 230, y + 270, 346, 28);
+            bool check = false;
+            if (!first) { GButton chk = f.Btn("Vérifier maintenant", false, 24, y + 324, 170); chk.Click += delegate { check = true; f.DialogResult = DialogResult.OK; }; }
+            f.Buttons(first ? "Commencer" : "Enregistrer", first ? "Plus tard" : "Annuler"); f.ActiveControl = path;
             if (first)
-            {
-                foreach (Control c in f.Controls) c.Top += S(top);
-                f.ClientSize = new Size(f.ClientSize.Width, f.ClientSize.Height + S(top));
-                Label hi = new Label(); hi.SetBounds(S(16), S(14), S(528), S(56)); f.Controls.Add(hi);
-                hi.Text = "Bienvenue dans L2 Hub ! Indique où se trouve ton jeu et règle le logiciel à ta façon.\nCette fenêtre ne s'affichera plus. Tu pourras tout modifier avec le bouton « Réglages ».";
-                no.Text = "Plus tard";
                 f.FormClosing += delegate(object o, FormClosingEventArgs e)
                 {
                     if (f.DialogResult != DialogResult.OK || File.Exists(path.Text.Trim().Trim('"'))) return;
-                    e.Cancel = true; MessageBox.Show(f, "Choisis d'abord le fichier L2.exe de ton jeu (dossier system) avec « Parcourir ».", "L2 Hub"); path.Focus();
+                    e.Cancel = true; Ui.Ask(f, "Choisis d'abord le fichier L2.exe de ton jeu (dossier system) avec « Parcourir ».", false); path.Focus();
                 };
-            }
             if (f.ShowDialog(this) != DialogResult.OK) return;
             Cfg.Configured = true;
-            Cfg.Path = path.Text.Trim().Trim('"'); Cfg.Args = args.Text.Trim(); Cfg.Delay = (int)del.Value; Cfg.AutoUpdate = au.Checked;
+            Cfg.Path = path.Text.Trim().Trim('"'); Cfg.Args = args.Text.Trim(); Cfg.Delay = sec(); Cfg.AutoUpdate = au.Checked;
             for (int i = 0; i < N; i++) if (names[i].Text.Trim().Length > 0) Cfg.Names[i] = names[i].Text.Trim();
             Cfg.Save();
             foreach (Box b in boxes) b.Slot.Invalidate();
@@ -707,7 +725,7 @@ class MainForm : Form
         if (updating)
         {
             try { ProcessStartInfo si = new ProcessStartInfo(setup, "/S /RELAUNCH=1"); si.UseShellExecute = false; Process.Start(si); }
-            catch (Exception ex) { MessageBox.Show("Impossible de lancer la mise à jour :\n" + ex.Message, "L2 Hub"); }
+            catch (Exception ex) { Ui.Ask(null, "Impossible de lancer la mise à jour :\n" + ex.Message, false); }
         }
     }
 }
@@ -720,8 +738,8 @@ static class Program
         bool first;
         using (System.Threading.Mutex mx = new System.Threading.Mutex(true, "L2Hub-instance", out first))
         {
-            if (!first) { MessageBox.Show("L2 Hub est déjà ouvert.", "L2 Hub"); return; }
-            Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
+            Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false); Ui.Init();
+            if (!first) { Ui.Ask(null, "L2 Hub est déjà ouvert.", false); return; }
             Application.Run(new MainForm());
         }
     }

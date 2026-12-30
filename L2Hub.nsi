@@ -17,6 +17,13 @@ VIAddVersionKey /LANG=1036 "FileDescription" "Installation de L2 Hub"
 VIAddVersionKey /LANG=1036 "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=1036 "LegalCopyright" ""
 !define MUI_ABORTWARNING
+!define MUI_ICON "..\assets\icon.ico"
+!define MUI_UNICON "..\assets\icon.ico"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "..\assets\installateur.bmp"
+!define MUI_WELCOMEPAGE_TITLE "Bienvenue dans L2 Hub"
+!define MUI_WELCOMEPAGE_TEXT "Toutes tes box Lineage 2 dans une seule fenêtre.$\r$\n$\r$\nFerme L2 Hub s'il est ouvert, puis clique sur Suivant."
+!define MUI_FINISHPAGE_TITLE "L2 Hub est installé"
+!insertmacro MUI_PAGE_WELCOME
 !define MUI_FINISHPAGE_RUN "$INSTDIR\L2Hub.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Lancer L2 Hub"
 !insertmacro MUI_PAGE_DIRECTORY

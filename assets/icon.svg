@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<defs>
+<linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff0b8"/><stop offset=".35" stop-color="#e2b85c"/><stop offset=".7" stop-color="#a06c22"/><stop offset="1" stop-color="#e0b257"/></linearGradient>
+<linearGradient id="g2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe9a8"/><stop offset="1" stop-color="#8a5a1a"/></linearGradient>
+<radialGradient id="b" cx=".5" cy=".38" r=".75"><stop offset="0" stop-color="#8d2a22"/><stop offset=".55" stop-color="#4a120f"/><stop offset="1" stop-color="#1b0705"/></radialGradient>
+<linearGradient id="bl" x1="0" x2="1"><stop offset="0" stop-color="#f7f9fc"/><stop offset=".49" stop-color="#c3cddb"/><stop offset=".51" stop-color="#76859b"/><stop offset="1" stop-color="#a9b6c8"/></linearGradient>
+<radialGradient id="gem" cx=".38" cy=".3" r=".8"><stop offset="0" stop-color="#d8f6ff"/><stop offset=".4" stop-color="#3fa9e0"/><stop offset="1" stop-color="#0b3a6b"/></radialGradient>
+</defs>
+<path d="M128 8 L226 44 V128 C226 188 186 228 128 250 C70 228 30 188 30 128 V44 Z" fill="url(#g)" stroke="#2a1606" stroke-width="5" stroke-linejoin="round"/>
+<path d="M128 28 L208 57 V128 C208 177 176 210 128 230 C80 210 48 177 48 128 V57 Z" fill="url(#b)" stroke="#2a1606" stroke-width="4"/>
+<g fill="url(#g2)" stroke="#2a1606" stroke-width="3" stroke-linejoin="round">
+<path id="w" d="M120 150 C98 150 70 132 58 84 C72 98 84 102 94 102 C86 94 82 84 82 72 C94 92 110 104 120 122 Z"/>
+<path d="M120 178 C100 178 78 166 66 138 C84 150 104 150 120 152 Z"/>
+<path d="M136 150 C158 150 186 132 198 84 C184 98 172 102 162 102 C170 94 174 84 174 72 C162 92 146 104 136 122 Z"/>
+<path d="M136 178 C156 178 178 166 190 138 C172 150 152 150 136 152 Z"/>
+</g>
+<path d="M128 216 L114 196 V100 H142 V196 Z" fill="url(#bl)" stroke="#1c1410" stroke-width="4" stroke-linejoin="round"/>
+<path d="M88 92 C100 86 114 88 128 88 C142 88 156 86 168 92 L160 106 C148 102 140 104 128 104 C116 104 108 102 96 106 Z" fill="url(#g)" stroke="#2a1606" stroke-width="4" stroke-linejoin="round"/>
+<rect x="120" y="58" width="16" height="32" rx="4" fill="#5b3216" stroke="#2a1606" stroke-width="3"/>
+<circle cx="128" cy="50" r="12" fill="url(#g)" stroke="#2a1606" stroke-width="4"/>
+<path d="M128 82 L141 96 L128 110 L115 96 Z" fill="url(#gem)" stroke="#2a1606" stroke-width="3.5"/>
+</svg>
