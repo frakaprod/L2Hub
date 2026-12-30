@@ -1,2 +1,3 @@
-- Configuration demandée au premier lancement, une seule fois
-- Tout reste modifiable avec le bouton « Réglages »
+- Délai entre deux lancements : 5 secondes par défaut
+- Raccourcis clavier supprimés
+- Option de taille des box supprimée : une box ouverte remplit toujours la fenêtre

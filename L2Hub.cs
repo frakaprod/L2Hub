@@ -47,8 +47,6 @@ static class Native
     [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint c);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint ms, out IntPtr r);
-    [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr h, int id, uint mod, uint vk);
-    [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr h, int id);
     [DllImport("user32.dll")] public static extern IntPtr SetWinEventHook(uint a, uint b, IntPtr m, WinEventProc p, uint pid, uint th, uint f);
     [DllImport("user32.dll")] public static extern bool UnhookWinEvent(IntPtr h);
     [DllImport("dwmapi.dll")] public static extern int DwmRegisterThumbnail(IntPtr dst, IntPtr src, out IntPtr t);
@@ -78,8 +76,8 @@ static class Native
 class Config
 {
     public string Path = "", Args = "";
-    public int Delay = 8, Hotkeys = 0;
-    public bool Fit = true, AutoUpdate = true, Configured = false; // Configured : premiere configuration validee
+    public int Delay = 5;
+    public bool AutoUpdate = true, Configured = false; // Configured : premiere configuration validee
     public string[] Names = { "Box 1", "Box 2", "Box 3", "Box 4", "Box 5", "Box 6" };
 
     static string FileName
@@ -93,7 +91,7 @@ class Config
     }
     public static Config Load()
     {
-        Config c = new Config();
+        Config c = new Config(); bool old = false;
         try
         {
             if (!File.Exists(FileName)) return c;
@@ -103,25 +101,25 @@ class Config
                 string k = line.Substring(0, i), v = line.Substring(i + 1); int n;
                 if (k == "path") c.Path = v;
                 else if (k == "args") c.Args = v;
-                else if (k == "fit") c.Fit = v == "1";
                 else if (k == "configured") c.Configured = v == "1";
                 else if (k == "autoupdate") c.AutoUpdate = v == "1";
                 else if (k.StartsWith("name") && int.TryParse(k.Substring(4), out n) && n >= 0 && n < c.Names.Length) c.Names[n] = v;
                 else if (int.TryParse(v, out n))
                 {
                     if (k == "delay") c.Delay = Math.Max(1, Math.Min(120, n));
-                    else if (k == "hotkeys") c.Hotkeys = Math.Max(0, Math.Min(4, n));
+                    else if (k == "hotkeys") old = true;
                 }
             }
         }
         catch (Exception) { }
+        if (old && c.Delay == 8) c.Delay = 5; // ancien delai par defaut (versions 1.0.0 et 1.0.1)
         return c;
     }
     public void Save()
     {
         List<string> l = new List<string>();
         l.Add("path=" + Path); l.Add("args=" + Args); l.Add("delay=" + Delay);
-        l.Add("hotkeys=" + Hotkeys); l.Add("fit=" + (Fit ? "1" : "0")); l.Add("configured=" + (Configured ? "1" : "0")); l.Add("autoupdate=" + (AutoUpdate ? "1" : "0"));
+        l.Add("configured=" + (Configured ? "1" : "0")); l.Add("autoupdate=" + (AutoUpdate ? "1" : "0"));
         for (int i = 0; i < Names.Length; i++) l.Add("name" + i + "=" + Names[i]);
         try { File.WriteAllLines(FileName, l.ToArray()); } catch (Exception) { }
     }
@@ -197,7 +195,6 @@ class Box
     public Process Proc;
     public IntPtr Hwnd, Thumb, Candidate;
     public DateTime Started, CandidateSince, AttachedAt, KillAt = DateTime.MaxValue;
-    public Size NativeSize;
     public SlotPanel Slot;
     public bool Ready { get { return Hwnd != IntPtr.Zero && Native.IsWindow(Hwnd); } }
 }
@@ -228,15 +225,15 @@ class MainForm : Form
 {
     public Config Cfg = Config.Load();
     public Box Active;
-    const int N = 6, Cols = 3, Rows = 2, KeyGrid = 8;
+    const int N = 6, Cols = 3, Rows = 2;
     Box[] boxes = new Box[N];
     bool grid = true; // true : les 6 miniatures ; false : une box en grand
     Queue<Box> queue = new Queue<Box>();
     DateTime lastLaunch = DateTime.MinValue;
     Panel area; FlowLayoutPanel bar; Label status;
-    Button bFit;
+    
     Timer timer = new Timer();
-    bool moving, minimized, exiting, hotkeysOn;
+    bool moving, minimized, exiting;
     Size sizeAtMove;
     IntPtr hook; Native.WinEventProc hookProc;
     float scale = 1f;
@@ -257,11 +254,9 @@ class MainForm : Form
         bar = new FlowLayoutPanel(); bar.Dock = DockStyle.Top; bar.Height = S(40); bar.Padding = new Padding(S(4)); bar.WrapContents = false;
         AddButton("▶ Tout lancer", delegate { foreach (Box b in boxes) Enqueue(b); });
         AddButton("Retour à la grille", delegate { ShowGrid(); });
-        bFit = AddButton("", delegate { Cfg.Fit = !Cfg.Fit; Cfg.Save(); UpdateFitText(); LayoutBoxes(); if (!grid && Active != null) SwitchTo(Active); });
         AddButton("Réglages", delegate { Settings(); });
         AddButton("Tout fermer", delegate { if (AnyAlive() && Confirm("Fermer toutes les box ?")) { queue.Clear(); foreach (Box b in boxes) CloseBox(b); } });
         status = new Label(); status.AutoSize = true; status.Margin = new Padding(S(10), S(8), 0, 0); status.ForeColor = Color.Gray; bar.Controls.Add(status);
-        UpdateFitText();
         Controls.Add(area); Controls.Add(bar);
         WindowState = FormWindowState.Maximized;
 
@@ -284,7 +279,6 @@ class MainForm : Form
         Button b = new Button(); b.Text = t; b.AutoSize = true; b.Height = S(30); b.FlatStyle = FlatStyle.Flat; b.BackColor = Color.FromArgb(48, 50, 58);
         b.FlatAppearance.BorderSize = 0; b.TabStop = false; b.Click += h; bar.Controls.Add(b); return b;
     }
-    void UpdateFitText() { bFit.Text = Cfg.Fit ? "Taille : ajustée au cadre" : "Taille : celle du jeu"; }
     bool Confirm(string t) { return MessageBox.Show(this, t, "L2 Hub", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes; }
     bool AnyAlive() { foreach (Box b in boxes) if (b.Proc != null) return true; return false; }
 
@@ -294,7 +288,6 @@ class MainForm : Form
         LayoutSlots();
         hookProc = OnForeground;
         hook = Native.SetWinEventHook(3, 3, IntPtr.Zero, hookProc, 0, 0, 0);
-        SetHotkeys(true);
         timer.Start();
         if (Cfg.AutoUpdate) CheckUpdate(false);
         if (!Cfg.Configured) Settings(); // une seule fois, au premier lancement
@@ -441,7 +434,6 @@ class MainForm : Form
         Box fb = ByHwnd(fg);
         if (grid && fb != null && !Settled(fb)) Native.SetForegroundWindow(Handle); // un client qui charge ne vole pas la main
         if (Enabled && !minimized && (fb != null || fg == Handle)) FixZ(false);
-        SetHotkeys(fb != null || fg == Handle);
     }
     static bool HasExited(Box b) { try { return b.Proc.HasExited; } catch (Exception) { return true; } }
 
@@ -468,7 +460,6 @@ class MainForm : Form
     void Attach(Box b, IntPtr h)
     {
         b.Hwnd = h; b.AttachedAt = DateTime.Now;
-        Native.RECT r; Native.GetClientRect(h, out r); b.NativeSize = new Size(r.R, r.B);
         StripFrame(h);
         if (Native.DwmRegisterThumbnail(Handle, h, out b.Thumb) != 0) b.Thumb = IntPtr.Zero;
         if (minimized) Native.ShowWindowAsync(h, 7);
@@ -498,21 +489,15 @@ class MainForm : Form
     }
     void Release(Box b) { DropWindow(b); b.Proc = null; b.KillAt = DateTime.MaxValue; b.Slot.Invalidate(); }
 
-    Rectangle Target(Box b)
-    {
-        Rectangle r = area.RectangleToScreen(area.ClientRectangle);
-        if (!Cfg.Fit && b.NativeSize.Width <= r.Width && b.NativeSize.Height <= r.Height)
-            r = new Rectangle(r.X + (r.Width - b.NativeSize.Width) / 2, r.Y + (r.Height - b.NativeSize.Height) / 2, b.NativeSize.Width, b.NativeSize.Height);
-        return r;
-    }
     void LayoutBoxes()
     {
         if (minimized || !IsHandleCreated) return;
+        Rectangle t = area.RectangleToScreen(area.ClientRectangle);
         foreach (Box b in boxes)
         {
             if (b == null || !b.Ready || Native.IsIconic(b.Hwnd)) { if (b != null && b.Ready) Native.ShowWindowAsync(b.Hwnd, 4); continue; }
             StripFrame(b.Hwnd);
-            Rectangle t = Target(b); Native.RECT r; Native.GetWindowRect(b.Hwnd, out r);
+            Native.RECT r; Native.GetWindowRect(b.Hwnd, out r);
             if (r.L != t.X || r.T != t.Y || r.R - r.L != t.Width || r.B - r.T != t.Height) Native.Pos(b.Hwnd, IntPtr.Zero, t, Native.NOZORDER);
         }
     }
@@ -572,7 +557,6 @@ class MainForm : Form
     {
         if (exiting) return;
         Box b = ByHwnd(h);
-        SetHotkeys(b != null || h == Handle);
         if (b == null || minimized) return;
         if (grid || b != Active) { if (Settled(b)) SetActive(b); else FixZ(false); }
         else FixZ(false);
@@ -599,27 +583,7 @@ class MainForm : Form
             Native.WINDOWPOS p = (Native.WINDOWPOS)Marshal.PtrToStructure(m.LParam, typeof(Native.WINDOWPOS));
             if ((p.flags & Native.NOZORDER) == 0) { p.after = Active.Hwnd; Marshal.StructureToPtr(p, m.LParam, false); }
         }
-        else if (m.Msg == 0x312)
-        {
-            int id = m.WParam.ToInt32();
-            if (id >= 1 && id <= N) { if (!grid && boxes[id - 1] == Active) ShowGrid(); else SwitchTo(boxes[id - 1]); }
-            else if (id == KeyGrid) ShowGrid();
-        }
         base.WndProc(ref m);
-    }
-
-    // ---------- Raccourcis : actifs seulement quand L2 ou le logiciel est au premier plan ----------
-    public static readonly string[] HotkeyNames = { "Ctrl + Maj + 1…6 (8 : grille)", "Pavé numérique 1…6 (8 : grille)", "Alt + 1…6 (8 : grille)", "Ctrl + 1…6 (8 : grille)", "Aucun" };
-    void SetHotkeys(bool on)
-    {
-        if (on == hotkeysOn) return;
-        hotkeysOn = on;
-        uint[] mods = { 6, 0, 1, 2 };
-        foreach (int id in new int[] { 1, 2, 3, 4, 5, 6, KeyGrid })
-        {
-            if (!on) Native.UnregisterHotKey(Handle, id);
-            else if (Cfg.Hotkeys < 4) Native.RegisterHotKey(Handle, id, mods[Cfg.Hotkeys] | 0x4000, (uint)((Cfg.Hotkeys == 1 ? 0x60 : 0x30) + id));
-        }
     }
 
     // ---------- Miniatures ----------
@@ -671,9 +635,9 @@ class MainForm : Form
     void Settings()
     {
         bool first = !Cfg.Configured; int top = first ? 64 : 0;
-        using (Form f = Dialog(first ? "Première configuration" : "Réglages", 560, 474))
+        using (Form f = Dialog(first ? "Première configuration" : "Réglages", 560, 394))
         {
-            string[] labels = { "Fichier L2.exe (dossier system)", "Arguments (facultatif)", "Délai entre 2 lancements (s)", "Raccourcis", "Taille des box", "Noms des box" };
+            string[] labels = { "Fichier L2.exe (dossier system)", "Arguments (facultatif)", "Délai entre 2 lancements (s)", "Noms des box" };
             for (int i = 0; i < labels.Length; i++) { Label l = new Label(); l.Text = labels[i]; l.SetBounds(S(16), S(19 + i * 40), S(200), S(22)); f.Controls.Add(l); }
             TextBox path = new TextBox(); path.Text = Cfg.Path; path.SetBounds(S(220), S(16), S(230), S(24));
             Button br = new Button(); br.Text = "Parcourir"; br.SetBounds(S(456), S(14), S(88), S(28));
@@ -683,16 +647,14 @@ class MainForm : Form
             };
             TextBox args = new TextBox(); args.Text = Cfg.Args; args.SetBounds(S(220), S(56), S(324), S(24));
             NumericUpDown del = new NumericUpDown(); del.Minimum = 1; del.Maximum = 120; del.Value = Cfg.Delay; del.SetBounds(S(220), S(96), S(70), S(24));
-            ComboBox hk = new ComboBox(); hk.DropDownStyle = ComboBoxStyle.DropDownList; hk.Items.AddRange(HotkeyNames); hk.SelectedIndex = Cfg.Hotkeys; hk.SetBounds(S(220), S(136), S(324), S(24));
-            ComboBox fit = new ComboBox(); fit.DropDownStyle = ComboBoxStyle.DropDownList; fit.Items.AddRange(new object[] { "Ajustée au cadre", "Celle du jeu" }); fit.SelectedIndex = Cfg.Fit ? 0 : 1; fit.SetBounds(S(220), S(176), S(324), S(24));
             TextBox[] names = new TextBox[N];
-            for (int i = 0; i < N; i++) { names[i] = new TextBox(); names[i].Text = Cfg.Names[i]; names[i].MaxLength = 40; names[i].SetBounds(S(220 + i % 2 * 166), S(216 + i / 2 * 34), S(158), S(24)); f.Controls.Add(names[i]); }
-            Label ver = new Label(); ver.Text = "Version " + BuildInfo.Version; ver.SetBounds(S(16), S(345), S(200), S(22));
-            CheckBox au = new CheckBox(); au.Text = "Chercher les mises à jour au démarrage"; au.Checked = Cfg.AutoUpdate; au.SetBounds(S(220), S(342), S(324), S(24));
-            Button chk = new Button(); chk.Text = "Vérifier maintenant"; chk.SetBounds(S(220), S(374), S(158), S(30)); bool check = false;
+            for (int i = 0; i < N; i++) { names[i] = new TextBox(); names[i].Text = Cfg.Names[i]; names[i].MaxLength = 40; names[i].SetBounds(S(220 + i % 2 * 166), S(136 + i / 2 * 34), S(158), S(24)); f.Controls.Add(names[i]); }
+            Label ver = new Label(); ver.Text = "Version " + BuildInfo.Version; ver.SetBounds(S(16), S(265), S(200), S(22));
+            CheckBox au = new CheckBox(); au.Text = "Chercher les mises à jour au démarrage"; au.Checked = Cfg.AutoUpdate; au.SetBounds(S(220), S(262), S(324), S(24));
+            Button chk = new Button(); chk.Text = "Vérifier maintenant"; chk.SetBounds(S(220), S(294), S(158), S(30)); bool check = false;
             chk.Click += delegate { check = true; f.DialogResult = DialogResult.OK; };
             chk.Visible = !first;
-            f.Controls.AddRange(new Control[] { path, br, args, del, hk, fit, ver, au, chk }); OkButton(f);
+            f.Controls.AddRange(new Control[] { path, br, args, del, ver, au, chk }); OkButton(f);
             Button no = new Button(); no.Text = "Annuler"; no.DialogResult = DialogResult.Cancel; no.SetBounds(f.ClientSize.Width - S(200), f.ClientSize.Height - S(42), S(90), S(30)); f.Controls.Add(no); f.CancelButton = no; f.ActiveControl = path;
             if (first)
             {
@@ -708,10 +670,10 @@ class MainForm : Form
                 };
             }
             if (f.ShowDialog(this) != DialogResult.OK) return;
-            SetHotkeys(false); Cfg.Configured = true;
-            Cfg.Path = path.Text.Trim().Trim('"'); Cfg.Args = args.Text.Trim(); Cfg.Delay = (int)del.Value; Cfg.Hotkeys = hk.SelectedIndex; Cfg.Fit = fit.SelectedIndex == 0; Cfg.AutoUpdate = au.Checked;
+            Cfg.Configured = true;
+            Cfg.Path = path.Text.Trim().Trim('"'); Cfg.Args = args.Text.Trim(); Cfg.Delay = (int)del.Value; Cfg.AutoUpdate = au.Checked;
             for (int i = 0; i < N; i++) if (names[i].Text.Trim().Length > 0) Cfg.Names[i] = names[i].Text.Trim();
-            Cfg.Save(); SetHotkeys(true); UpdateFitText(); LayoutBoxes();
+            Cfg.Save();
             foreach (Box b in boxes) b.Slot.Invalidate();
             if (check) CheckUpdate(true);
         }
@@ -739,7 +701,7 @@ class MainForm : Form
                 try { if (!b.Proc.WaitForExit(Math.Max(0, (int)(end - DateTime.Now).TotalMilliseconds))) b.Proc.Kill(); } catch (Exception) { }
             }
         }
-        exiting = true; timer.Stop(); SetHotkeys(false);
+        exiting = true; timer.Stop();
         if (hook != IntPtr.Zero) Native.UnhookWinEvent(hook);
         Cfg.Save();
         if (updating)
