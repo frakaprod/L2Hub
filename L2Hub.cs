@@ -202,7 +202,8 @@ class Box
 
 class SlotPanel : Canvas
 {
-    public Box Box; public MainForm Main; bool hot; public int Spin;
+    public Box Box; public MainForm Main; bool hot; public int Spin; Rectangle view; // place exacte de l'image du jeu dans la case
+    public Rectangle View { get { return view; } set { if (view != value) { view = value; Invalidate(); } } }
     public SlotPanel() { Cursor = Cursors.Hand; BackColor = Ui.Night; }
     public int HeaderH { get { return Ui.S(38); } }
     public Rectangle ThumbArea
@@ -220,6 +221,20 @@ class SlotPanel : Canvas
         Ui.Leaf(g, ClientRectangle, act ? Color.FromArgb(84, 58, 30) : hot ? Color.FromArgb(66, 47, 30) : Color.FromArgb(50, 36, 24), Color.FromArgb(26, 19, 14));
         using (SolidBrush b = new SolidBrush(Color.FromArgb(12, 8, 6))) g.FillRectangle(b, t);
         g.SmoothingMode = SmoothingMode.AntiAlias;
+        if (Box.Ready && !view.IsEmpty)
+        {   // l'image garde ses proportions : le reste de la case est habille de cuir, avec un double filet dore
+            g.SetClip(t);
+            Ui.Leaf(g, t, Color.FromArgb(44, 31, 21), Color.FromArgb(24, 17, 12));
+            Ui.Glow(g, new RectangleF(t.X - t.Width * .1f, t.Y - t.Height * .25f, t.Width * 1.2f, t.Height * 1.5f), Color.FromArgb(70, 170, 96, 40)); Ui.Grain(g, t);
+            int band = view.Y - t.Y;
+            if (band > Ui.S(26)) { Ui.Rule(g, t.X + t.Width / 5, t.Right - t.Width / 5, t.Y + band / 2, true); Ui.Rule(g, t.X + t.Width / 5, t.Right - t.Width / 5, t.Bottom - band / 2, true); }
+            g.SmoothingMode = SmoothingMode.None; int k = Math.Max(1, Ui.S(1));
+            using (SolidBrush b = new SolidBrush(Ui.Bronze)) g.FillRectangle(b, Rectangle.Inflate(view, 4 * k, 4 * k));
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(20, 14, 10))) g.FillRectangle(b, Rectangle.Inflate(view, 3 * k, 3 * k));
+            using (SolidBrush b = new SolidBrush(act ? Ui.Light : Ui.Gold)) g.FillRectangle(b, Rectangle.Inflate(view, k, k));
+            using (SolidBrush b = new SolidBrush(Color.Black)) g.FillRectangle(b, view);
+            g.SmoothingMode = SmoothingMode.AntiAlias; g.ResetClip();
+        }
         if (!Box.Ready)
         {
             g.SetClip(t);
@@ -628,12 +643,15 @@ class MainForm : Form
     }
     void UpdateThumb(Box b)
     {
-        if (b.Thumb == IntPtr.Zero) return;
-        Native.SIZE s;
-        if (Native.DwmQueryThumbnailSourceSize(b.Thumb, out s) != 0 || s.W < 1 || s.H < 1) return;
-        Rectangle a = b.Slot.ThumbArea; a.Location = PointToClient(b.Slot.PointToScreen(a.Location));
+        Native.SIZE s = new Native.SIZE();
+        if (b.Thumb == IntPtr.Zero || Native.DwmQueryThumbnailSourceSize(b.Thumb, out s) != 0) { Native.RECT c; Native.GetClientRect(b.Hwnd, out c); s.W = c.R; s.H = c.B; }
+        if (s.W < 1 || s.H < 1) return;
+        Rectangle a = Rectangle.Inflate(b.Slot.ThumbArea, -S(5), -S(5)); // place pour le filet
         double k = Math.Min((double)a.Width / s.W, (double)a.Height / s.H);
-        int w = (int)(s.W * k), h = (int)(s.H * k), x = a.X + (a.Width - w) / 2, y = a.Y + (a.Height - h) / 2;
+        int w = Math.Max(1, (int)(s.W * k)), h = Math.Max(1, (int)(s.H * k));
+        b.Slot.View = new Rectangle(a.X + (a.Width - w) / 2, a.Y + (a.Height - h) / 2, w, h);
+        if (b.Thumb == IntPtr.Zero) return;
+        Point o = PointToClient(b.Slot.PointToScreen(b.Slot.View.Location)); int x = o.X, y = o.Y;
         Native.THUMB t = new Native.THUMB(); t.flags = 1 | 4 | 8;
         t.dest.L = x; t.dest.T = y; t.dest.R = x + w; t.dest.B = y + h; t.opacity = 255; t.visible = grid ? 1 : 0;
         Native.DwmUpdateThumbnailProperties(b.Thumb, ref t);

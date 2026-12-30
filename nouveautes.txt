@@ -1,4 +1,1 @@
-- Nouvelle interface dans l’esprit de Lineage 2 : cuir, or et blasons
-- Nouvelle icône
-- Fenêtres de réglages, de mise à jour et installateur assortis
-- Menu « … » sur chaque box pour la lancer, la fermer ou la renommer
+- Les bandes noires autour du jeu, dans la grille, sont remplacées par un cadre cuir et or
