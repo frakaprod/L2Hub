@@ -39,6 +39,7 @@ static class Native
     [StructLayout(LayoutKind.Sequential)] struct LASTINPUT { public uint size, tick; }
     [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUT i);
     public static double IdleMs() { LASTINPUT i = new LASTINPUT(); i.size = 8; return GetLastInputInfo(ref i) ? unchecked((uint)Environment.TickCount - i.tick) : 1e9; }
+    [DllImport("user32.dll")] public static extern bool AdjustWindowRectEx(ref RECT r, int style, bool menu, int ex);
     [DllImport("user32.dll")] public static extern bool FlashWindow(IntPtr h, bool on);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
@@ -240,6 +241,7 @@ class Box
     public DateTime Started, CandidateSince, AttachedAt, KillAt = DateTime.MaxValue;
     public SlotPanel Slot;
     public string Alert; public DateTime AlertAt, Touched, Alive, ConnSince, LastConn, HungSince; public bool Hung, Restart, Extra, Crashed, Adopted, Asked; // Asked : fermeture demandee dans L2 Hub, memorisee jusqu'a la fin du processus // Extra : box ponctuelle, sa case disparait a la fermeture
+    public bool Detached, Full; public Rectangle Spot; public int Style; // sortie de L2 Hub : vraie fenetre, ailleurs a l'ecran
     public Size Play; // taille du jeu
     public DateTime RelaunchAt = DateTime.MaxValue; public readonly List<DateTime> Crashes = new List<DateTime>();
     public bool Ready { get { return Hwnd != IntPtr.Zero && Native.IsWindow(Hwnd); } }
@@ -325,7 +327,7 @@ class SlotPanel : Canvas
         using (SolidBrush b = new SolidBrush(act ? Ui.Light : Ui.Parchment))
         {
             sf.Trimming = StringTrimming.EllipsisCharacter; g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias; float h = f.GetHeight(g);
-            g.DrawString(Main.Cfg.Names[Box.Index], f, b, new RectangleF(Ui.S(46), cy - h / 2, Math.Max(1, Width - Ui.S(46 + 44)), h + 2), sf);
+            g.DrawString(Main.Cfg.Names[Box.Index] + (Box.Detached ? "  (détachée)" : ""), f, b, new RectangleF(Ui.S(46), cy - h / 2, Math.Max(1, Width - Ui.S(46 + 44)), h + 2), sf);
         }
         using (SolidBrush b = new SolidBrush(hot ? Ui.Light : Ui.Muted)) for (int i = 0; i < 3; i++) g.FillEllipse(b, Width - Ui.S(33) + i * Ui.S(7), cy - Ui.S(2), Ui.S(4), Ui.S(4));
     }
@@ -372,10 +374,12 @@ class MainForm : Form
         bar.Resize += delegate { RefreshTabs(); };
         bar.MouseClick += delegate(object o, MouseEventArgs e)
         {
+            if (dragging) return;
             Tab t = bar.TabAt(e.Location); if (t == null) return; Box b = boxes[t.Box];
             if (e.Button == MouseButtons.Right) SlotMenu(b, bar, e.Location); else if (e.Button != MouseButtons.Left) return;
             else if (b.Ready) SwitchTo(b); else ShowGrid();
         };
+        HookDrag(bar, delegate(Point q) { Tab t = bar.TabAt(q); return t == null ? null : boxes[t.Box]; });
         PlaceBar(); Controls.Add(area); Controls.Add(bar);
         RestorePlace();
 
@@ -383,12 +387,14 @@ class MainForm : Form
         {
             Box b = new Box(); b.Index = i; boxes[i] = b;
             SlotPanel p = new SlotPanel(); p.Box = b; p.Main = this; b.Slot = p;
+            HookDrag(p, delegate(Point q) { return p.MenuArea.Contains(q) ? null : b; });
             p.MouseClick += delegate(object o, MouseEventArgs e)
             {
+                if (dragging) return;
                 if (e.Button == MouseButtons.Left) { if (p.MenuArea.Contains(e.Location)) SlotMenu(b, p, new Point(p.Width - S(20), p.HeaderH)); else if (b.Ready) SwitchTo(b); else if (b.Proc == null) Enqueue(b); }
                 else if (e.Button == MouseButtons.Right) SlotMenu(b, p, e.Location);
             };
-            p.Arm(delegate { Relaunch(b); }, delegate { ClearAlert(b); }); area.Controls.Add(p);
+            p.Arm(delegate { Relaunch(b); }, delegate { Dismiss(b); }); area.Controls.Add(p);
         }
         timer.Interval = 400; timer.Tick += delegate { Tick(); };
         anim.Interval = 40; anim.Tick += delegate { beat++; if (grid && !minimized) foreach (Box b in boxes) if (b.Alert != null) { if (beat % 3 == 0) b.Slot.Invalidate(b.Slot.ThumbArea); } else if (!b.Ready && Busy(b)) { b.Slot.Spin = (b.Slot.Spin + 6) % 360; b.Slot.Invalidate(Rectangle.Inflate(b.Slot.SpinArea, S(16), S(16))); } };
@@ -530,7 +536,7 @@ class MainForm : Form
         List<Process> l = Unclaimed(DateTime.MinValue);
         if (l.Count == 0 || !Confirm(l.Count + " client(s) L2 déjà ouvert(s). Les reprendre dans le logiciel ?")) return;
         foreach (Process p in l)
-            foreach (Box b in boxes) if (b.Proc == null) { if (!InUse(b)) { b.Extra = true; LayoutSlots(); } b.Proc = p; b.Adopted = true; b.Started = DateTime.Now; b.Slot.Invalidate(); break; }
+            foreach (Box b in boxes) if (b.Proc == null) { if (!InUse(b)) { b.Extra = true; LayoutSlots(); } b.Proc = p; b.Adopted = true; b.Detached = false; b.Started = DateTime.Now; b.Slot.Invalidate(); break; }
     }
     List<Process> Unclaimed(DateTime since)
     {
@@ -593,6 +599,7 @@ class MainForm : Form
                 if (l.Count > 0) { b.Proc = l[0]; continue; }
                 bool asked = b.Asked, again = b.Restart, crashed = b.Crashed, loading = b.AttachedAt < b.Started, quit = !loading && Quit(b);
                 Release(b); b.Restart = b.Crashed = b.Asked = false;
+                if (!again && (asked || quit)) b.Detached = false; // apres un plantage, elle reviendra a la meme place
                 if (again) Enqueue(b); else if (!asked && !quit) Fallen(b, loading && !crashed);
                 continue;
             }
@@ -609,8 +616,9 @@ class MainForm : Form
         if (pending != null && ready && Enabled && grid && !minimized) { Updater u = pending; pending = null; BeginInvoke((MethodInvoker)delegate { ShowUpdate(u); }); }
         IntPtr fg = Native.GetForegroundWindow();
         Box fb = ByHwnd(fg);
-        if (grid && fb != null && !Settled(fb)) Native.SetForegroundWindow(Handle); // un client qui charge ne vole pas la main
-        if (Enabled && !minimized && (fb != null || fg == Handle)) FixZ(false);
+        if (grid && fb != null && !fb.Detached && !Settled(fb)) Native.SetForegroundWindow(Handle); // un client qui charge ne vole pas la main
+        if (Enabled && !minimized && (fb != null && !fb.Detached || fg == Handle)) FixZ(false);
+        foreach (Box b in boxes) if (b.Detached && b.Ready && !Native.IsIconic(b.Hwnd)) { Native.RECT q; if (Native.GetWindowRect(b.Hwnd, out q)) b.Spot = Rectangle.FromLTRB(q.L, q.T, q.R, q.B); }
     }
     // ---------- Alertes ----------
     DateTime lastNet = DateTime.MinValue;
@@ -682,7 +690,7 @@ class MainForm : Form
         Native.FlashWindow(Handle, true);
         if (grid && !minimized && Native.GetForegroundWindow() == Handle) return; // la case rouge est deja sous les yeux du joueur
         Toast.Show(Screen.FromControl(this), Cfg.Names[b.Index], auto ? what + ", relance dans quelques secondes" : what + " à " + b.AlertAt.ToString("HH:mm"), true, auto ? "Annuler" : "Relancer",
-            delegate { if (b.Alert == null) return; if (auto) ClearAlert(b); else Relaunch(b); }, delegate { if (b.Ready) SwitchTo(b); else ShowGrid(); });
+            delegate { if (b.Alert == null) return; if (auto) Dismiss(b); else Relaunch(b); }, delegate { if (b.Ready) SwitchTo(b); else ShowGrid(); });
     }
     void ClearAlert(Box b)
     {
@@ -723,8 +731,10 @@ class MainForm : Form
         b.Hwnd = h; b.AttachedAt = DateTime.Now;
         b.Play = Size.Empty; Native.RECT cur;
         if (b.Adopted && Native.GetClientRect(h, out cur) && cur.R >= S(300) && cur.B >= S(200)) b.Play = new Size(cur.R, cur.B); // box reprise : on garde sa taille
-        StripFrame(h);
+        b.Style = Native.GetWindowLong(h, -16) & Frame;
+        if (!b.Detached) StripFrame(h);
         if (Native.DwmRegisterThumbnail(Handle, h, out b.Thumb) != 0) b.Thumb = IntPtr.Zero;
+        if (b.Detached) { PutAt(b, b.Spot, b.Full); Prio(b); b.Slot.Invalidate(); return; }
         if (b.Adopted) Native.ShowWindowAsync(h, 8);
         if (minimized) Native.ShowWindowAsync(h, 0);
         else
@@ -741,11 +751,67 @@ class MainForm : Form
         if (Native.DwmRegisterThumbnail(Handle, b.Hwnd, out b.Thumb) != 0) b.Thumb = IntPtr.Zero;
         UpdateThumb(b);
     }
+    // ---------- Box detachees ----------
+    const int Frame = 0x00C00000 | 0x00040000 | 0x00080000 | 0x00010000 | 0x00020000; // titre, bords, menu, boutons
+    // Sort une box de L2 Hub : elle retrouve son cadre Windows sur l'ecran choisi, sa case et sa miniature restent dans L2 Hub.
+    void Detach(Box b, Screen on, Point? cursor)
+    {
+        if (!b.Ready || b.Detached) return;
+        Size c = b.Play; Native.RECT k; if (c.IsEmpty && Native.GetClientRect(b.Hwnd, out k)) c = new Size(k.R, k.B);
+        b.Detached = true; b.Full = false; if (Active == b) { Active = null; if (!grid) ShowGrid(); }
+        Native.RECT a = new Native.RECT(); a.R = c.Width; a.B = c.Height; Native.AdjustWindowRectEx(ref a, FrameOf(b), false, Native.GetWindowLong(b.Hwnd, -20));
+        Rectangle wa = on.WorkingArea, hub = Bounds;
+        if (!minimized && on.Equals(Screen.FromControl(this)))
+        {   // meme ecran que L2 Hub : on prend la place libre a cote plutot que de le recouvrir
+            Rectangle l = Rectangle.FromLTRB(wa.X, wa.Y, Math.Max(wa.X, Math.Min(wa.Right, hub.X)), wa.Bottom), d = Rectangle.FromLTRB(Math.Min(wa.Right, Math.Max(wa.X, hub.Right)), wa.Y, wa.Right, wa.Bottom), side = l.Width > d.Width ? l : d;
+            if (side.Width >= S(480)) wa = side; else { c = new Size(Math.Min(c.Width, wa.Width * 2 / 3), Math.Min(c.Height, wa.Height * 2 / 3)); a.L = a.T = 0; a.R = c.Width; a.B = c.Height; Native.AdjustWindowRectEx(ref a, FrameOf(b), false, Native.GetWindowLong(b.Hwnd, -20)); }
+        }
+        // le jeu garde sa taille si elle tient, pour que ses fenetres internes ne bougent pas
+        int w = c.Width <= wa.Width ? a.R - a.L : wa.Width, h = Math.Min(a.B - a.T, wa.Height), x = wa.X + (wa.Width - w) / 2, y = wa.Y + (wa.Height - h) / 2;
+        if (cursor.HasValue) { x = Math.Max(Math.Min(wa.X, wa.Right - w), Math.Min(cursor.Value.X - w / 2, Math.Max(wa.X, wa.Right - w))); y = Math.Max(wa.Y, Math.Min(cursor.Value.Y - S(12), wa.Bottom - h)); }
+        PutAt(b, new Rectangle(x, y, w, h), false); Native.SetForegroundWindow(b.Hwnd); Prio(b); RefreshTabs(); UpdateThumb(b); b.Slot.Invalidate();
+    }
+    static int FrameOf(Box b) { return (b.Style & 0x00C00000) == 0x00C00000 ? b.Style : 0x00CA0000; } // cadre d'origine, sinon titre + menu + reduire
+    void PutAt(Box b, Rectangle r, bool full)
+    {
+        b.Full = full; b.Spot = r; int s = Native.GetWindowLong(b.Hwnd, -16) & ~Frame & ~0x01000000;
+        Native.SetWindowLong(b.Hwnd, -16, full ? s : s | FrameOf(b)); Native.ShowWindowAsync(b.Hwnd, 8); Native.Pos(b.Hwnd, IntPtr.Zero, r, Native.FRAMECHANGED);
+    }
+    void FillScreen(Box b) { PutAt(b, Screen.FromHandle(b.Hwnd).Bounds, true); Native.SetForegroundWindow(b.Hwnd); }
+    void Unfill(Box b) { Screen on = Screen.FromHandle(b.Hwnd); b.Detached = false; b.Play = new Size(on.WorkingArea.Width * 3 / 4, on.WorkingArea.Height * 3 / 4); Detach(b, on, null); }
+    void Reattach(Box b)
+    {
+        if (!b.Detached) return;
+        b.Detached = b.Full = false; if (!b.Ready) return;
+        Native.RECT c; if (!Native.IsIconic(b.Hwnd) && Native.GetClientRect(b.Hwnd, out c)) b.Play = new Size(c.R, c.B);
+        StripFrame(b.Hwnd); if (minimized) Native.ShowWindowAsync(b.Hwnd, 0); else { LayoutBoxes(); FixZ(false); Activate(); }
+        Prio(b); RefreshTabs(); UpdateThumb(b); b.Slot.Invalidate();
+    }
+    void Dismiss(Box b) { ClearAlert(b); if (b.Proc == null) b.Detached = false; b.Slot.Invalidate(); }
+
+    Box drag; Point dragFrom; bool dragging; Ghost ghost;
+    void HookDrag(Control c, Func<Point, Box> at)
+    {
+        c.MouseDown += delegate(object o, MouseEventArgs e) { dragging = false; drag = null; if (e.Button != MouseButtons.Left) return; Box b = at(e.Location); if (b != null && b.Ready && !b.Detached) { drag = b; dragFrom = Cursor.Position; } };
+        c.MouseMove += delegate(object o, MouseEventArgs e)
+        {
+            if (drag == null || (e.Button & MouseButtons.Left) == 0) return;
+            Point q = Cursor.Position; if (!dragging && Math.Abs(q.X - dragFrom.X) + Math.Abs(q.Y - dragFrom.Y) < S(16)) return;
+            dragging = true; if (ghost == null) ghost = new Ghost(); ghost.Follow(q, Cfg.Names[drag.Index], !Bounds.Contains(q));
+        };
+        c.MouseUp += delegate(object o, MouseEventArgs e)
+        {
+            Box b = drag; bool go = dragging; EndDrag(); if (!go || b == null) return;
+            Point q = Cursor.Position; if (!Bounds.Contains(q)) Detach(b, Screen.FromPoint(q), q);
+        };
+        c.MouseCaptureChanged += delegate { if ((MouseButtons & MouseButtons.Left) != 0) EndDrag(); };
+    }
+    void EndDrag() { drag = null; dragging = false; if (ghost != null) { ghost.Close(); ghost = null; } }
+
     static void StripFrame(IntPtr h)
     {
-        const int frame = 0x00C00000 | 0x00040000 | 0x00080000 | 0x00010000 | 0x00020000; // titre, bords, menu, boutons
         int s = Native.GetWindowLong(h, -16);
-        if ((s & frame) != 0) { Native.SetWindowLong(h, -16, s & ~frame); Native.Pos(h, IntPtr.Zero, Rectangle.Empty, Native.NOMOVE | Native.NOSIZE | Native.NOZORDER | Native.FRAMECHANGED); }
+        if ((s & Frame) != 0) { Native.SetWindowLong(h, -16, s & ~Frame); Native.Pos(h, IntPtr.Zero, Rectangle.Empty, Native.NOMOVE | Native.NOSIZE | Native.NOZORDER | Native.FRAMECHANGED); }
     }
     void DropWindow(Box b)
     {
@@ -770,6 +836,7 @@ class MainForm : Form
         Size room = area.ClientSize; Point at = area.PointToScreen(Point.Empty);
         foreach (Box b in boxes)
         {
+            if (b != null && b.Detached) continue;
             if (b == null || !b.Ready || Native.IsIconic(b.Hwnd)) { if (b != null && b.Ready) Native.ShowWindowAsync(b.Hwnd, 4); continue; }
             if (b.Play.IsEmpty || !grid && b == Active && b.Play.Width <= room.Width && b.Play.Height <= room.Height) Fit(b); // nouvelle box, ou L2 Hub agrandi
             if (b.Play.IsEmpty) continue;
@@ -799,7 +866,7 @@ class MainForm : Form
         for (IntPtr n = Native.GetWindow(Handle, 3); n != IntPtr.Zero; )
         {   // une box en arriere-plan passee devant : on la renvoie derriere
             IntPtr prev = Native.GetWindow(n, 3); Box b = ByHwnd(n);
-            if (b != null && (grid || b != Active)) Native.Pos(n, Handle, Rectangle.Empty, f);
+            if (b != null && !b.Detached && (grid || b != Active)) Native.Pos(n, Handle, Rectangle.Empty, f);
             n = prev;
         }
     }
@@ -818,7 +885,7 @@ class MainForm : Form
     }
     void Prio(Box b)
     {
-        try { b.Proc.PriorityClass = grid || b == Active ? ProcessPriorityClass.Normal : ProcessPriorityClass.BelowNormal; } catch (Exception) { }
+        try { b.Proc.PriorityClass = grid || b == Active || b.Detached ? ProcessPriorityClass.Normal : ProcessPriorityClass.BelowNormal; } catch (Exception) { }
     }
     static bool Settled(Box b) { return (DateTime.Now - b.AttachedAt).TotalSeconds > 10; }
     // Onglets de la barre du haut : une miniature par box lancee, pour passer de l'une a l'autre sans la grille.
@@ -828,7 +895,7 @@ class MainForm : Form
         List<Tab> l = new List<Tab>();
         if (!grid) foreach (Box b in boxes) if (b.Proc != null || b.Alert != null || queue.Contains(b))
         {
-            Tab t = new Tab(); t.Box = b.Index; t.Name = Cfg.Names[b.Index]; t.Active = b == Active; t.State = b.Alert != null ? 3 : b.Ready ? 2 : 1; l.Add(t);
+            Tab t = new Tab(); t.Box = b.Index; t.Name = (b.Detached ? "→ " : "") + Cfg.Names[b.Index]; t.Active = b == Active; t.State = b.Alert != null ? 3 : b.Ready ? 2 : 1; l.Add(t);
         }
         if (bar.SetTabs(l)) foreach (Box b in boxes) if (b.Ready) UpdateThumb(b);
     }
@@ -849,6 +916,11 @@ class MainForm : Form
     void SwitchTo(Box b)
     {
         if (!b.Ready) return;
+        if (b.Detached)
+        {
+            ClearAlert(b); if (Native.IsIconic(b.Hwnd)) Native.ShowWindowAsync(b.Hwnd, 9);
+            Native.SetForegroundWindow(b.Hwnd); return;
+        }
         if (WindowState == FormWindowState.Minimized) Native.ShowWindow(Handle, 9); // revient a sa taille d'avant, agrandi ou non
         Fit(b);
         ClearAlert(b); SetActive(b); Native.SetForegroundWindow(b.Hwnd);
@@ -859,7 +931,7 @@ class MainForm : Form
     {
         if (exiting) return;
         Box b = ByHwnd(h);
-        if (b == null || minimized) return;
+        if (b == null || b.Detached || minimized) return;
         if (grid || b != Active) { if (Settled(b)) SwitchTo(b); else FixZ(false); }
         else FixZ(false);
     }
@@ -878,7 +950,7 @@ class MainForm : Form
         if (m == minimized) { if (!m && !grid && IsHandleCreated) BeginInvoke((MethodInvoker)CheckRoom); return; }
         minimized = m;
         // masquees et non reduites : une fenetre reduite recoit une taille minuscule, ce qui deplace l'interface du jeu
-        foreach (Box b in boxes) if (b.Ready) { Native.ShowWindowAsync(b.Hwnd, m ? 0 : 8); if (!m) Rethumb(b); }
+        foreach (Box b in boxes) if (b.Ready) { if (!b.Detached) Native.ShowWindowAsync(b.Hwnd, m ? 0 : 8); if (!m) Rethumb(b); }
         if (!m && !grid) BeginInvoke((MethodInvoker)delegate { if (!grid && Active != null) SwitchTo(Active); });
     }
     protected override void WndProc(ref Message m)
@@ -914,7 +986,7 @@ class MainForm : Form
     void UpdateThumb(Box b)
     {
         Native.SIZE s = new Native.SIZE();
-        if (b.Thumb == IntPtr.Zero || Native.DwmQueryThumbnailSourceSize(b.Thumb, out s) != 0) { Native.RECT c; Native.GetClientRect(b.Hwnd, out c); s.W = c.R; s.H = c.B; }
+        if (b.Thumb == IntPtr.Zero || b.Detached || Native.DwmQueryThumbnailSourceSize(b.Thumb, out s) != 0) { Native.RECT c; Native.GetClientRect(b.Hwnd, out c); s.W = c.R; s.H = c.B; }
         if (s.W < 1 || s.H < 1) return;
         Rectangle a = Rectangle.Inflate(b.Slot.ThumbArea, -S(5), -S(5)); // place pour le filet
         double k = Math.Min((double)a.Width / s.W, (double)a.Height / s.H);
@@ -928,7 +1000,7 @@ class MainForm : Form
                 Rectangle v = tab.View; k = Math.Min((double)v.Width / s.W, (double)v.Height / s.H); w = Math.Max(1, (int)(s.W * k)); h = Math.Max(1, (int)(s.H * k));
                 x = bar.Left + v.X + (v.Width - w) / 2; y = bar.Top + v.Y + (v.Height - h) / 2; show = b.Alert == null;
             }
-        Native.THUMB t = new Native.THUMB(); t.flags = 1 | 4 | 8;
+        Native.THUMB t = new Native.THUMB(); t.flags = 1 | 4 | 8 | 16; t.clientOnly = b.Detached ? 1 : 0;
         t.dest.L = x; t.dest.T = y; t.dest.R = x + w; t.dest.B = y + h; t.opacity = 255; t.visible = show ? 1 : 0;
         Native.DwmUpdateThumbnailProperties(b.Thumb, ref t);
     }
@@ -936,7 +1008,18 @@ class MainForm : Form
     {
         ContextMenuStrip m = new ContextMenuStrip(); m.Renderer = new ToolStripProfessionalRenderer(new MenuColors()); m.Font = Ui.Body; m.ForeColor = Ui.Parchment; m.ShowImageMargin = false;
         if (b.Proc == null) m.Items.Add("Lancer", null, delegate { Enqueue(b); });
-        else m.Items.Add("Fermer cette box", null, delegate { if (Confirm("Fermer " + Cfg.Names[b.Index] + " ?")) CloseBox(b); });
+        if (b.Ready && !b.Detached)
+        {
+            Screen here = Screen.FromControl(this); Screen[] all = Screen.AllScreens;
+            for (int i = 0; i < all.Length; i++) if (!all[i].Equals(here)) { Screen to = all[i]; m.Items.Add("Détacher sur l'écran " + (i + 1) + " (" + to.Bounds.Width + " × " + to.Bounds.Height + ")", null, delegate { Detach(b, to, null); }); }
+            m.Items.Add("Détacher dans une fenêtre", null, delegate { Detach(b, here, null); });
+        }
+        if (b.Ready && b.Detached)
+        {
+            m.Items.Add("Ramener dans L2 Hub", null, delegate { Reattach(b); });
+            if (b.Full) m.Items.Add("Remettre dans une fenêtre", null, delegate { Unfill(b); }); else if (!Screen.FromHandle(b.Hwnd).Equals(Screen.FromControl(this))) m.Items.Add("Remplir l'écran", null, delegate { FillScreen(b); });
+        }
+        if (b.Proc != null) m.Items.Add("Fermer cette box", null, delegate { if (Confirm("Fermer " + Cfg.Names[b.Index] + " ?")) CloseBox(b); });
         m.Items.Add("Renommer…", null, delegate
         {
             using (GDialog f = new GDialog("Renommer", 380, 112))

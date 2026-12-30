@@ -87,3 +87,25 @@ class Toast : Form
         using (Pen p = new Pen(c, Math.Max(1, Ui.S(1)))) g.DrawRectangle(p, r); Ui.Corners(g, r, alert ? Ui.Ember : Ui.Light);
     }
 }
+
+// Etiquette qui suit la souris quand on fait glisser une box hors de L2 Hub.
+class Ghost : Form
+{
+    string name = ""; bool ok;
+    protected override bool ShowWithoutActivation { get { return true; } }
+    protected override CreateParams CreateParams { get { CreateParams c = base.CreateParams; c.ExStyle |= 0x08000000 | 0x80 | 0x8; return c; } }
+    public Ghost() { AutoScaleMode = AutoScaleMode.None; FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; DoubleBuffered = true; BackColor = Ui.Leather; Size = new Size(Ui.S(300), Ui.S(60)); }
+    public void Follow(Point p, string n, bool outside)
+    {
+        Location = new Point(p.X + Ui.S(16), p.Y + Ui.S(16)); if (n != name || outside != ok) { name = n; ok = outside; Invalidate(); }
+        if (!Visible) Show();
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics; Ui.Grain(g, ClientRectangle); g.SmoothingMode = SmoothingMode.AntiAlias; g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.DrawImage(Ui.Emblem, new Rectangle(Ui.S(10), Ui.S(11), Ui.S(38), Ui.S(38)));
+        using (Font f = Ui.Title(15)) Ui.GoldText(g, name, f, Ui.S(56), Ui.S(9));
+        TextRenderer.DrawText(g, ok ? "Relâche pour la détacher ici" : "Glisse-la hors de L2 Hub", Ui.Body, new Point(Ui.S(57), Ui.S(33)), ok ? Ui.Light : Ui.Muted);
+        using (Pen p = new Pen(ok ? Ui.Light : Ui.Bronze, Math.Max(1, Ui.S(ok ? 2 : 1)))) g.DrawRectangle(p, 0, 0, Width - 1, Height - 1);
+    }
+}
