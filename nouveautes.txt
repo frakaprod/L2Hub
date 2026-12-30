@@ -1,2 +1,2 @@
-- Correction : réduire ou rapetisser L2 Hub ne déplace plus les fenêtres à l'intérieur du jeu. Les box gardent toujours la même taille.
-- Quand L2 Hub est en petite fenêtre, il affiche la grille. Ouvrir une box l'agrandit, puis il reprend sa taille au retour à la grille.
+- Correction : une box que tu fermes toi-même, depuis L2 Hub ou depuis le jeu, n'est plus prise pour un plantage et n'est plus relancée
+- Les vrais plantages sont toujours relancés tout seuls

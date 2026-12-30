@@ -36,6 +36,9 @@ static class Native
     [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] public static extern bool IsHungAppWindow(IntPtr h);
+    [StructLayout(LayoutKind.Sequential)] struct LASTINPUT { public uint size, tick; }
+    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUT i);
+    public static double IdleMs() { LASTINPUT i = new LASTINPUT(); i.size = 8; return GetLastInputInfo(ref i) ? unchecked((uint)Environment.TickCount - i.tick) : 1e9; }
     [DllImport("user32.dll")] public static extern bool FlashWindow(IntPtr h, bool on);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
@@ -233,7 +236,7 @@ class Box
     public IntPtr Hwnd, Thumb, Candidate;
     public DateTime Started, CandidateSince, AttachedAt, KillAt = DateTime.MaxValue;
     public SlotPanel Slot;
-    public string Alert; public DateTime AlertAt, LastFront, ConnSince, LastConn, HungSince; public bool Hung, Restart, Extra, Crashed, Adopted; // Extra : box ponctuelle, sa case disparait a la fermeture
+    public string Alert; public DateTime AlertAt, Touched, Alive, ConnSince, LastConn, HungSince; public bool Hung, Restart, Extra, Crashed, Adopted, Asked; // Asked : fermeture demandee dans L2 Hub, memorisee jusqu'a la fin du processus // Extra : box ponctuelle, sa case disparait a la fermeture
     public DateTime RelaunchAt = DateTime.MaxValue; public readonly List<DateTime> Crashes = new List<DateTime>();
     public bool Ready { get { return Hwnd != IntPtr.Zero && Native.IsWindow(Hwnd); } }
 }
@@ -536,7 +539,7 @@ class MainForm : Form
         {
             ProcessStartInfo si = new ProcessStartInfo(Cfg.Path, Cfg.Args);
             si.WorkingDirectory = Path.GetDirectoryName(Cfg.Path); si.UseShellExecute = false;
-            b.Started = DateTime.Now; b.Adopted = false; b.Proc = Process.Start(si);
+            b.Started = b.Alive = DateTime.Now; b.Touched = DateTime.MinValue; b.Asked = b.Crashed = false; b.Adopted = false; b.Proc = Process.Start(si);
         }
         catch (Exception ex)
         {
@@ -565,16 +568,14 @@ class MainForm : Form
             if (HasExited(b))
             {
                 // Certains clients se relancent eux-memes : on recupere le nouveau processus.
-                List<Process> l = b.Hwnd == IntPtr.Zero && b.KillAt == DateTime.MaxValue ? Unclaimed(b.Started) : new List<Process>();
+                List<Process> l = b.Hwnd == IntPtr.Zero && !b.Asked && !b.Crashed ? Unclaimed(b.Started) : new List<Process>();
                 if (l.Count > 0) { b.Proc = l[0]; continue; }
-                bool asked = b.KillAt != DateTime.MaxValue && !b.Crashed, again = b.Restart, front = (DateTime.Now - b.LastFront).TotalSeconds < 3, loading = b.Hwnd == IntPtr.Zero && b.AttachedAt < b.Started, crash = b.Crashed;
-                crash |= !front; // personne n'a pu la quitter a la main
-                try { crash |= b.Proc.ExitCode != 0; } catch (Exception) { }
-                Release(b); b.Restart = b.Crashed = false;
-                if (again) Enqueue(b); else if (!asked) Fallen(b, crash, loading, front);
+                bool asked = b.Asked, again = b.Restart, crashed = b.Crashed, loading = b.AttachedAt < b.Started, quit = !loading && Quit(b);
+                Release(b); b.Restart = b.Crashed = b.Asked = false;
+                if (again) Enqueue(b); else if (!asked && !quit) Fallen(b, loading && !crashed);
                 continue;
             }
-            if (DateTime.Now > b.KillAt) { try { b.Proc.Kill(); } catch (Exception) { } b.KillAt = DateTime.MaxValue; continue; }
+            if (DateTime.Now > b.KillAt) { try { b.Proc.Kill(); } catch (Exception) { } b.KillAt = DateTime.Now.AddSeconds(5); continue; }
             if (b.Hwnd != IntPtr.Zero && !Native.IsWindow(b.Hwnd)) DropWindow(b);
             if (b.Hwnd == IntPtr.Zero) FindWindow(b);
             if (b.Ready) { n++; UpdateThumb(b); }
@@ -595,7 +596,11 @@ class MainForm : Form
     void Watch()
     {
         IntPtr fg = Native.GetForegroundWindow(); DateTime now = DateTime.Now;
-        foreach (Box b in boxes) if (b.Ready && b.Hwnd == fg) b.LastFront = now;
+        foreach (Box b in boxes) if (b.Ready && !b.Hung && !Native.IsHungAppWindow(b.Hwnd))
+        {
+            b.Alive = now; // derniere fois ou le jeu tournait normalement
+            if (b.Hwnd == fg) { DateTime t = now.AddMilliseconds(-Native.IdleMs()); if (t > b.Touched) b.Touched = t; } // dernier clic ou touche du joueur dans cette box
+        }
         if ((now - lastNet).TotalSeconds < 2) return;
         lastNet = now; HashSet<int> net = Cfg.Alerts ? Net.Connected() : null;
         foreach (Box b in boxes)
@@ -618,17 +623,20 @@ class MainForm : Form
         }
     }
     // Une box s'est fermee sans qu'on l'ait demande. Plantage : relance automatique, avec quelques secondes pour annuler.
-    void Fallen(Box b, bool crash, bool loading, bool front)
+    void Fallen(Box b, bool loading)
     {
         DateTime now = DateTime.Now; b.Crashes.RemoveAll(delegate(DateTime t) { return (now - t).TotalMinutes > 10; });
-        bool auto = crash && Cfg.AutoRestart && b.Crashes.Count < 3; // trois relances en 10 minutes au plus
+        bool auto = Cfg.AutoRestart && b.Crashes.Count < 3; // trois relances en 10 minutes au plus
         if (auto) { b.Crashes.Add(now); b.RelaunchAt = now.AddSeconds(8); }
-        RaiseAlert(b, auto ? "Box plantée" : crash && Cfg.AutoRestart ? "Plante en boucle" : loading ? "Fermée au chargement" : "Box fermée", crash || !front);
+        RaiseAlert(b, auto ? "Box plantée" : Cfg.AutoRestart ? "Plante en boucle" : loading ? "Fermée au chargement" : "Box fermée", true);
     }
+    // Le joueur a-t-il quitte lui-meme ? L2 plante souvent en se fermant : ni son code de sortie ni ses messages d'erreur ne permettent
+    // de le savoir. On regarde donc s'il cliquait ou tapait dans cette box juste avant qu'elle s'arrete.
+    static bool Quit(Box b) { return (b.Alive - b.Touched).TotalSeconds < 20; }
     // L2 plante parfois en laissant une fenetre d'erreur ouverte : le processus ne se ferme alors jamais tout seul.
     void CheckCrashed(Box b, DateTime now)
     {
-        if (!Cfg.AutoRestart || b.Crashed || b.KillAt != DateTime.MaxValue || b.AttachedAt < b.Started) return;
+        if (!Cfg.AutoRestart || b.Crashed || b.Asked || b.AttachedAt < b.Started) return;
         bool dead = false; int pid = b.Proc.Id, gone = b.Ready ? 0 : 1;
         Native.EnumWindows(delegate(IntPtr h, IntPtr l)
         {
@@ -640,7 +648,7 @@ class MainForm : Form
         }, IntPtr.Zero);
         if (!dead && b.HungSince != DateTime.MinValue && (now - b.HungSince).TotalSeconds > 8) dead = Process.GetProcessesByName("WerFault").Length > 0; // "a cesse de fonctionner"
         if (!dead) return;
-        b.Crashed = true; CloseBox(b);
+        b.Crashed = true; Stop(b);
     }
     const string Lost = "Déconnectée du serveur", Stuck = "Ne répond plus";
     void RaiseAlert(Box b, string what, bool loud)
@@ -1020,9 +1028,9 @@ class MainForm : Form
     // ---------- Fermeture ----------
     // L2 plante quand on lui demande de se fermer (messages "a cesse de fonctionner") :
     // on arrete donc directement le processus. La demande classique ne sert que si Windows refuse.
-    void CloseBox(Box b)
+    void CloseBox(Box b) { if (b.Proc != null) { b.Asked = true; Stop(b); } }
+    void Stop(Box b)
     {
-        if (b.Proc == null) return;
         b.KillAt = DateTime.Now.AddSeconds(5);
         try { b.Proc.Kill(); }
         catch (Exception)
