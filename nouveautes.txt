@@ -1,3 +1,1 @@
-- Une box qui plante est relancée toute seule après 8 secondes, avec un bouton pour annuler. Désactivable dans les réglages.
-- Nouveau bouton « + » : ouvre une box ponctuelle sans changer le nombre de box choisi dans les réglages
-- Correction : la touche Entrée ne réactive plus le dernier bouton cliqué
+- La fenêtre de mise à jour montre clairement tout ce qui change, version par version, même si tu en as sauté plusieurs

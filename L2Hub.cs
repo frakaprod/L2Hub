@@ -172,11 +172,10 @@ class Updater
                 Match d = Regex.Match(f.Groups[1].Value, "\"digest\"\\s*:\\s*\"sha256:([0-9a-fA-F]{64})\"");
                 if (d.Success) Sha = d.Groups[1].Value.ToLowerInvariant();
             }
-            Match b = Regex.Match(j, "\"body\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
-            if (b.Success) Notes = Regex.Unescape(b.Groups[1].Value.Replace("\\/", "/")).Replace("\r", "").Trim();
             if (Latest <= Current) return false;
             if (Url == null || Sha == null || !Url.StartsWith(BuildInfo.Dl + "/" + BuildInfo.Repo + "/releases/download/", StringComparison.OrdinalIgnoreCase))
             { Error = "installateur absent ou invalide dans la version publiée"; return false; }
+            Notes = History();
             return true;
         }
         catch (WebException ex)
@@ -185,6 +184,27 @@ class Updater
             Error = h != null && h.StatusCode == HttpStatusCode.NotFound ? "aucune version publiée" : "connexion à GitHub impossible"; return false;
         }
         catch (Exception ex) { Error = ex.Message; return false; }
+    }
+    // Nouveautes de toutes les versions que le joueur n'a pas encore, la plus recente d'abord. Lignes "# x" : titre de version.
+    string History()
+    {
+        StringBuilder o = new StringBuilder();
+        try
+        {
+            string j;
+            using (WebResponse a = Request(BuildInfo.Api + "/repos/" + BuildInfo.Repo + "/releases?per_page=30").GetResponse())
+            using (StreamReader sr = new StreamReader(a.GetResponseStream(), Encoding.UTF8)) j = sr.ReadToEnd();
+            SortedDictionary<Version, string> all = new SortedDictionary<Version, string>();
+            foreach (Match m in Regex.Matches(j, "\"tag_name\"\\s*:\\s*\"v?(\\d+\\.\\d+\\.\\d+)\".*?\"body\"\\s*:\\s*(?:null|\"((?:[^\"\\\\]|\\\\.)*)\")", RegexOptions.Singleline))
+            {
+                Version v = new Version(m.Groups[1].Value);
+                if (v > Current && v <= Latest) all[v] = Regex.Unescape(m.Groups[2].Value.Replace("\\/", "/")).Replace("\r", "").Trim();
+            }
+            List<Version> l = new List<Version>(all.Keys); l.Reverse();
+            foreach (Version v in l) o.Append("# Version " + v + "\n" + (all[v].Length > 0 ? all[v] : "- Améliorations et corrections") + "\n");
+        }
+        catch (Exception) { }
+        return o.Length > 0 ? o.ToString() : "# Version " + Latest + "\n- Améliorations et corrections\n";
     }
     // Telecharge a cote du programme (dossier protege) et non dans Temp.
     public string Download(Action<int> progress)
@@ -430,11 +450,11 @@ class MainForm : Form
     }
     void ShowUpdate(Updater u)
     {
-        using (GDialog f = new GDialog("Mise à jour disponible", 480, 300))
+        using (GDialog f = new GDialog("Mise à jour disponible", 560, 420))
         {
-            f.Text0("L2 Hub " + u.Latest + " est disponible (tu as la " + BuildInfo.Version + ").\nMets le logiciel à jour pour profiter de la dernière version." + (AnyAlive() ? "\nTes box ouvertes seront fermées." : ""), 24, 12, 432, 62, Ui.Parchment);
-            TextBox n = f.Field((u.Notes.Length > 0 ? u.Notes : "Améliorations et corrections.").Replace("\n", Environment.NewLine), 24, 80, 432, 142); n.ReadOnly = true; n.TabStop = false;
-            GBar pb = new GBar(); f.Put(pb, 24, 232, 432, 10); pb.Visible = false;
+            f.Text0("L2 Hub " + u.Latest + " est disponible (tu as la " + BuildInfo.Version + ")." + (AnyAlive() ? "\nTes box ouvertes seront fermées pendant la mise à jour." : ""), 24, 10, 512, 42, Ui.Parchment);
+            f.Text0("Ce qui change", 24, 56, 512, 24, Ui.Gold); f.Notes(u.Notes, 24, 82, 512, 262);
+            GBar pb = new GBar(); f.Put(pb, 24, 352, 512, 10); pb.Visible = false;
             GButton[] bs = f.Buttons("Mettre à jour", "Plus tard"); GButton go = bs[0], later = bs[1]; go.DialogResult = DialogResult.None;
             bool busy = false; string file = null;
             f.FormClosing += delegate(object o, FormClosingEventArgs e) { if (busy) e.Cancel = true; };

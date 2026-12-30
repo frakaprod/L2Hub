@@ -301,6 +301,25 @@ class GDialog : Form
         else b.SetBounds(Ui.S(8), (p.Height - b.PreferredHeight) / 2 + 1, p.Width - Ui.S(16), b.PreferredHeight);
         return b;
     }
+    // Liste des nouveautes : titres de version en or, puces alignees, defilement si besoin.
+    public void Notes(string t, int x, int y, int w, int h)
+    {
+        Canvas p = new Canvas(); p.BackColor = Ui.Night; p.Paint += delegate(object o, PaintEventArgs e) { using (Pen n = new Pen(Ui.Bronze)) e.Graphics.DrawRectangle(n, 0, 0, p.Width - 1, p.Height - 1); };
+        Put(p, x, y, w, h);
+        RichTextBox b = new RichTextBox(); b.ReadOnly = true; b.TabStop = false; b.BorderStyle = BorderStyle.None; b.BackColor = Ui.Night; b.ForeColor = Ui.Parchment; b.Font = Ui.Body; b.DetectUrls = false; b.ScrollBars = RichTextBoxScrollBars.Vertical; b.Cursor = Cursors.Default;
+        b.SetBounds(Ui.S(14), Ui.S(10), p.Width - Ui.S(18), p.Height - Ui.S(20)); p.Controls.Add(b);
+        b.HandleCreated += delegate { try { SetWindowTheme(b.Handle, "DarkMode_Explorer", null); } catch (Exception) { } };
+        using (Font bold = new Font(Ui.Body.FontFamily, 11f, FontStyle.Bold))
+            foreach (string raw in t.Split('\n'))
+            {
+                string l = raw.Trim(); if (l.Length == 0) continue;
+                bool head = l.StartsWith("# "), dot = l.StartsWith("- "); if (head && b.TextLength > 0) b.AppendText("\n");
+                b.SelectionStart = b.TextLength; b.SelectionIndent = head ? 0 : Ui.S(4); b.SelectionHangingIndent = dot ? Ui.S(14) : 0; b.SelectionRightIndent = Ui.S(8);
+                b.SelectionFont = head ? bold : Ui.Body; b.SelectionColor = head ? Ui.Gold : Ui.Parchment; b.AppendText((dot ? "•  " + l.Substring(2) : head ? l.Substring(2) : l) + "\n");
+            }
+        b.SelectionStart = 0; b.ScrollToCaret();
+    }
+    [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] static extern int SetWindowTheme(IntPtr h, string app, string id);
     public GButton Btn(string t, bool primary, int x, int y, int w) { GButton b = new GButton(t, primary); Put(b, x, y, w, 34); return b; }
     // Boutons de bas de fenetre. Le premier valide, le second annule.
     public GButton[] Buttons(string ok, string cancel)
