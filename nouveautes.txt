@@ -1,2 +1,3 @@
-- Passe d'une box à l'autre sans revenir à la grille : quand une box est ouverte, toutes les autres sont en miniatures en direct dans la barre du haut, avec leur nom. Un clic suffit.
-- Clic droit sur une miniature : fermer ou renommer la box
+- Choisis ton nombre de box (1 à 12), de lignes et de box par ligne, au premier lancement ou dans les réglages
+- Aperçu en direct de la disposition, adapté à la forme de ton écran (ultra-large compris)
+- Bouton « Idéal pour mon écran » : trouve tout seul les miniatures les plus grandes possible

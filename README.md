@@ -1,6 +1,6 @@
 # L2 Hub
 
-Lance et regroupe jusqu'à 6 clients Lineage 2 dans une seule fenêtre Windows : grille de miniatures en direct, un clic pour ouvrir une box en grand.
+Lance et regroupe jusqu'à 12 clients Lineage 2 dans une seule fenêtre Windows : grille de miniatures en direct, un clic pour ouvrir une box en grand.
 
 L2 Hub ne modifie pas le jeu, ne lit pas sa mémoire et n'envoie aucune touche aux clients. Vérifie quand même que ton serveur autorise ce type d'outil.
 
