@@ -37,6 +37,7 @@ static class Native
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] public static extern bool IsHungAppWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool FlashWindow(IntPtr h, bool on);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
@@ -80,7 +81,7 @@ class Config
 {
     public string Path = "", Args = "";
     public int Delay = 5;
-    public bool Sounds = true, Alerts = true, AutoUpdate = true, Configured = false; // Configured : premiere configuration validee
+    public bool AutoRestart = true, Sounds = true, Alerts = true, AutoUpdate = true, Configured = false; // Configured : premiere configuration validee
     public const int Max = 12;
     public int Count = 6, Cols = 3; // nombre de box et de box par ligne ; le nombre de lignes en decoule
     public int Rows { get { return RowsFor(Count, Cols); } }
@@ -110,6 +111,7 @@ class Config
                 if (k == "path") c.Path = v;
                 else if (k == "args") c.Args = v;
                 else if (k == "configured") c.Configured = v == "1";
+                else if (k == "autorestart") c.AutoRestart = v == "1";
                 else if (k == "sounds") c.Sounds = v == "1";
                 else if (k == "alerts") c.Alerts = v == "1";
                 else if (k == "autoupdate") c.AutoUpdate = v == "1";
@@ -132,7 +134,7 @@ class Config
     {
         List<string> l = new List<string>();
         l.Add("path=" + Path); l.Add("args=" + Args); l.Add("delay=" + Delay); l.Add("count=" + Count); l.Add("cols=" + Cols);
-        l.Add("configured=" + (Configured ? "1" : "0")); l.Add("sounds=" + (Sounds ? "1" : "0")); l.Add("alerts=" + (Alerts ? "1" : "0")); l.Add("autoupdate=" + (AutoUpdate ? "1" : "0"));
+        l.Add("configured=" + (Configured ? "1" : "0")); l.Add("autorestart=" + (AutoRestart ? "1" : "0")); l.Add("sounds=" + (Sounds ? "1" : "0")); l.Add("alerts=" + (Alerts ? "1" : "0")); l.Add("autoupdate=" + (AutoUpdate ? "1" : "0"));
         for (int i = 0; i < Names.Length; i++) l.Add("name" + i + "=" + Names[i]);
         try { File.WriteAllLines(FileName, l.ToArray()); } catch (Exception) { }
     }
@@ -209,7 +211,8 @@ class Box
     public IntPtr Hwnd, Thumb, Candidate;
     public DateTime Started, CandidateSince, AttachedAt, KillAt = DateTime.MaxValue;
     public SlotPanel Slot;
-    public string Alert; public DateTime AlertAt, LastFront, ConnSince, LastConn, HungSince; public bool Hung, Restart;
+    public string Alert; public DateTime AlertAt, LastFront, ConnSince, LastConn, HungSince; public bool Hung, Restart, Extra, Crashed; // Extra : box ponctuelle, sa case disparait a la fermeture
+    public DateTime RelaunchAt = DateTime.MaxValue; public readonly List<DateTime> Crashes = new List<DateTime>();
     public bool Ready { get { return Hwnd != IntPtr.Zero && Native.IsWindow(Hwnd); } }
 }
 
@@ -234,7 +237,7 @@ class SlotPanel : Canvas
         Rectangle t = ThumbArea; int w = redo.Width + Ui.S(10) + skip.Width, y = Math.Min(t.Bottom - redo.Height - Ui.S(8), SpinArea.Bottom + Ui.S(62));
         redo.Location = new Point(t.X + (t.Width - w) / 2, y); skip.Location = new Point(redo.Right + Ui.S(10), y);
     }
-    public void ShowAlert() { redo.Visible = skip.Visible = Box.Alert != null; Invalidate(); }
+    public void ShowAlert() { skip.Text = Box.RelaunchAt != DateTime.MaxValue ? "Annuler" : "Ignorer"; redo.Visible = skip.Visible = Box.Alert != null; Invalidate(); }
     public Rectangle MenuArea { get { return new Rectangle(Width - Ui.S(40), 0, Ui.S(40), HeaderH); } }
     public Rectangle SpinArea { get { Rectangle t = ThumbArea; int k = Math.Max(Ui.S(24), Math.Min(Ui.S(96), t.Height * 2 / 5)); return new Rectangle(t.X + (t.Width - k) / 2, t.Y + t.Height / 2 - k / 2 - Ui.S(18), k, k); } }
     protected override void OnMouseEnter(EventArgs e) { hot = true; Invalidate(); base.OnMouseEnter(e); }
@@ -251,7 +254,8 @@ class SlotPanel : Canvas
             g.SetClip(t); g.Clear(Ui.AlertBg); double pulse = .5 + .5 * Math.Sin(Environment.TickCount / 260.0);
             Rectangle k = SpinArea; Ui.Glow(g, Rectangle.Inflate(k, Ui.S(90), Ui.S(26)), Color.FromArgb((int)(70 + 110 * pulse), Ui.Alarm)); Ui.Ghost(g, k, .9f);
             TextRenderer.DrawText(g, Box.Alert, Ui.Big, new Rectangle(t.X, k.Bottom + Ui.S(4), t.Width, Ui.S(30)), Ui.Light, TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis);
-            if (k.Bottom + Ui.S(52) <= redo.Top) TextRenderer.DrawText(g, "à " + Box.AlertAt.ToString("HH:mm"), Ui.Body, new Rectangle(t.X, k.Bottom + Ui.S(32), t.Width, Ui.S(24)), Ui.Muted, TextFormatFlags.HorizontalCenter);
+            bool auto = Box.RelaunchAt != DateTime.MaxValue; string sub = auto ? "Relance dans " + Math.Max(1, (int)Math.Ceiling((Box.RelaunchAt - DateTime.Now).TotalSeconds)) + " s" : "à " + Box.AlertAt.ToString("HH:mm");
+            if (k.Bottom + Ui.S(52) <= redo.Top) TextRenderer.DrawText(g, sub, Ui.Body, new Rectangle(t.X, k.Bottom + Ui.S(32), t.Width, Ui.S(24)), Ui.Muted, TextFormatFlags.HorizontalCenter);
             g.ResetClip();
         }
         else if (Box.Ready && !view.IsEmpty)
@@ -307,7 +311,7 @@ class MainForm : Form
     bool grid = true; // true : les 6 miniatures ; false : une box en grand
     Queue<Box> queue = new Queue<Box>();
     DateTime lastLaunch = DateTime.MinValue;
-    Canvas area; HeaderBar bar; GButton back; int barX; Timer anim = new Timer();
+    Canvas area; HeaderBar bar; GButton back, plus; int barX; Timer anim = new Timer();
     
     Timer timer = new Timer();
     bool moving, minimized, exiting;
@@ -332,6 +336,7 @@ class MainForm : Form
         area.MouseDown += delegate { if (!grid && Active != null) SwitchTo(Active); };
         bar = new HeaderBar(); bar.Dock = DockStyle.Top; bar.Height = S(78); barX = S(190);
         AddButton("Tout lancer", true, delegate { foreach (Box b in boxes) if (b.Index < Cfg.Count) Enqueue(b); });
+        plus = AddButton("+", false, delegate { OpenExtra(); }); plus.Font = Ui.Big; new ToolTip().SetToolTip(plus, "Ouvrir une box en plus, juste pour cette fois");
         back = AddButton("Retour à la grille", false, delegate { ShowGrid(); }); back.Enabled = false;
         AddButton("Réglages", false, delegate { Settings(); });
         AddButton("Tout fermer", false, delegate { if (AnyAlive() && Confirm("Fermer toutes les box ?")) { queue.Clear(); foreach (Box b in boxes) CloseBox(b); } });
@@ -363,10 +368,25 @@ class MainForm : Form
 
     GButton AddButton(string t, bool primary, EventHandler h)
     {
-        GButton b = new GButton(t, primary); b.Location = new Point(barX, (bar.Height - b.Height) / 2); b.TabStop = false; b.Click += h; bar.Controls.Add(b);
+        GButton b = new GButton(t, primary); b.Location = new Point(barX, (bar.Height - b.Height) / 2); b.TabStop = false; b.NoFocus(); b.Click += h; bar.Controls.Add(b);
         barX += b.Width + S(10); return b;
     }
     int beat;
+    bool InUse(Box b) { return b.Index < Cfg.Count || b.Extra; }
+    int ShownCount { get { int n = 0; foreach (Box b in boxes) if (InUse(b)) n++; return n; } }
+    // Box ponctuelle : utilise la premiere place libre au-dela du nombre choisi dans les reglages, sans modifier ce nombre.
+    void OpenExtra()
+    {
+        if (!File.Exists(Cfg.Path)) { Settings(); if (!File.Exists(Cfg.Path)) return; }
+        foreach (Box b in boxes) if (!InUse(b)) { b.Extra = true; LayoutSlots(); Enqueue(b); return; }
+        Say("Tu as déjà " + N + " box, c'est le maximum.");
+    }
+    void TidyExtras()
+    {
+        bool gone = false;
+        foreach (Box b in boxes) if (b.Extra && (b.Index < Cfg.Count || !Busy(b) && b.Alert == null)) { b.Extra = false; gone = true; }
+        if (gone) LayoutSlots();
+    }
     public bool Busy(Box b) { return b.Proc != null || queue.Contains(b); }
     bool Confirm(string t) { return Ui.Ask(this, t, true); }
     void Say(string t) { Ui.Ask(this, t, false); }
@@ -447,7 +467,7 @@ class MainForm : Form
         List<Process> l = Unclaimed(DateTime.MinValue);
         if (l.Count == 0 || !Confirm(l.Count + " client(s) L2 déjà ouvert(s). Les reprendre dans le logiciel ?")) return;
         foreach (Process p in l)
-            foreach (Box b in boxes) if (b.Proc == null) { if (b.Index >= Cfg.Count) { Cfg.Count = b.Index + 1; LayoutSlots(); } b.Proc = p; b.Started = DateTime.Now; b.Slot.Invalidate(); break; }
+            foreach (Box b in boxes) if (b.Proc == null) { if (!InUse(b)) { b.Extra = true; LayoutSlots(); } b.Proc = p; b.Started = DateTime.Now; b.Slot.Invalidate(); break; }
     }
     List<Process> Unclaimed(DateTime since)
     {
@@ -497,6 +517,8 @@ class MainForm : Form
     {
         if (exiting) return;
         if (queue.Count > 0 && (DateTime.Now - lastLaunch).TotalSeconds >= Cfg.Delay) Launch(queue.Dequeue());
+        foreach (Box b in boxes) if (b.RelaunchAt <= DateTime.Now) Relaunch(b);
+        TidyExtras();
         int n = 0;
         foreach (Box b in boxes)
         {
@@ -506,9 +528,11 @@ class MainForm : Form
                 // Certains clients se relancent eux-memes : on recupere le nouveau processus.
                 List<Process> l = b.Hwnd == IntPtr.Zero && b.KillAt == DateTime.MaxValue ? Unclaimed(b.Started) : new List<Process>();
                 if (l.Count > 0) { b.Proc = l[0]; continue; }
-                bool asked = b.KillAt != DateTime.MaxValue, again = b.Restart, front = (DateTime.Now - b.LastFront).TotalSeconds < 3, loading = b.Hwnd == IntPtr.Zero && b.AttachedAt < b.Started;
-                Release(b); b.Restart = false;
-                if (again) Enqueue(b); else if (!asked) RaiseAlert(b, loading ? "Fermée au chargement" : "Box fermée", !front); // fermee sous les yeux du joueur : pas de son
+                bool asked = b.KillAt != DateTime.MaxValue && !b.Crashed, again = b.Restart, front = (DateTime.Now - b.LastFront).TotalSeconds < 3, loading = b.Hwnd == IntPtr.Zero && b.AttachedAt < b.Started, crash = b.Crashed;
+                crash |= !front; // personne n'a pu la quitter a la main
+                try { crash |= b.Proc.ExitCode != 0; } catch (Exception) { }
+                Release(b); b.Restart = b.Crashed = false;
+                if (again) Enqueue(b); else if (!asked) Fallen(b, crash, loading, front);
                 continue;
             }
             if (DateTime.Now > b.KillAt) { try { b.Proc.Kill(); } catch (Exception) { } b.KillAt = DateTime.MaxValue; continue; }
@@ -518,8 +542,8 @@ class MainForm : Form
         }
         Watch(); RefreshTabs(); string bad = "";
         foreach (Box b in boxes) if (b.Alert != null) bad = Cfg.Names[b.Index] + " : " + b.Alert.ToLower();
-        int[] st = new int[Cfg.Count]; for (int i = 0; i < st.Length; i++) st[i] = boxes[i].Alert != null ? 3 : boxes[i].Ready ? 2 : Busy(boxes[i]) ? 1 : 0;
-        bar.SetState(st, bad.Length > 0 ? bad : n == 0 && queue.Count == 0 ? "" : n + " / " + Cfg.Count + " en jeu" + (queue.Count > 0 ? ", " + queue.Count + " en attente" : ""));
+        List<int> st = new List<int>(); foreach (Box b in boxes) if (InUse(b)) st.Add(b.Alert != null ? 3 : b.Ready ? 2 : Busy(b) ? 1 : 0);
+        bar.SetState(st.ToArray(), bad.Length > 0 ? bad : n == 0 && queue.Count == 0 ? "" : n + " / " + st.Count + " en jeu" + (queue.Count > 0 ? ", " + queue.Count + " en attente" : ""));
         if (!moving && !minimized) LayoutBoxes();
         if (pending != null && ready && Enabled && grid && !minimized) { Updater u = pending; pending = null; BeginInvoke((MethodInvoker)delegate { ShowUpdate(u); }); }
         IntPtr fg = Native.GetForegroundWindow();
@@ -537,7 +561,8 @@ class MainForm : Form
         lastNet = now; HashSet<int> net = Cfg.Alerts ? Net.Connected() : null;
         foreach (Box b in boxes)
         {
-            if (b.Proc == null || !b.Ready || !Cfg.Alerts) { b.ConnSince = b.LastConn = b.HungSince = DateTime.MinValue; b.Hung = false; continue; }
+            if (b.Proc != null && !HasExited(b)) CheckCrashed(b, now);
+            if (b.Proc == null || !b.Ready || !Cfg.Alerts && !Cfg.AutoRestart) { b.ConnSince = b.LastConn = b.HungSince = DateTime.MinValue; b.Hung = false; continue; }
             if (net != null && net.Contains(b.Proc.Id))
             {
                 if (b.ConnSince == DateTime.MinValue) b.ConnSince = now;
@@ -550,22 +575,50 @@ class MainForm : Form
             }
             if (!Native.IsHungAppWindow(b.Hwnd)) { b.HungSince = DateTime.MinValue; if (b.Hung) { b.Hung = false; if (b.Alert == Stuck) ClearAlert(b); } }
             else if (b.HungSince == DateTime.MinValue) b.HungSince = now;
-            else if (!b.Hung && (now - b.HungSince).TotalSeconds > 30) { b.Hung = true; RaiseAlert(b, Stuck, true); }
+            else if (!b.Hung && Cfg.Alerts && (now - b.HungSince).TotalSeconds > 30) { b.Hung = true; RaiseAlert(b, Stuck, true); }
         }
+    }
+    // Une box s'est fermee sans qu'on l'ait demande. Plantage : relance automatique, avec quelques secondes pour annuler.
+    void Fallen(Box b, bool crash, bool loading, bool front)
+    {
+        DateTime now = DateTime.Now; b.Crashes.RemoveAll(delegate(DateTime t) { return (now - t).TotalMinutes > 10; });
+        bool auto = crash && Cfg.AutoRestart && b.Crashes.Count < 3; // trois relances en 10 minutes au plus
+        if (auto) { b.Crashes.Add(now); b.RelaunchAt = now.AddSeconds(8); }
+        RaiseAlert(b, auto ? "Box plantée" : crash && Cfg.AutoRestart ? "Plante en boucle" : loading ? "Fermée au chargement" : "Box fermée", crash || !front);
+    }
+    // L2 plante parfois en laissant une fenetre d'erreur ouverte : le processus ne se ferme alors jamais tout seul.
+    void CheckCrashed(Box b, DateTime now)
+    {
+        if (!Cfg.AutoRestart || b.Crashed || b.KillAt != DateTime.MaxValue || b.AttachedAt < b.Started) return;
+        bool dead = false; int pid = b.Proc.Id, gone = b.Ready ? 0 : 1;
+        Native.EnumWindows(delegate(IntPtr h, IntPtr l)
+        {
+            uint p; Native.GetWindowThreadProcessId(h, out p);
+            if (p != pid || !Native.IsWindowVisible(h) || Native.ClassOf(h) != "#32770") return true;
+            StringBuilder t = new StringBuilder(200); Native.GetWindowText(h, t, 200);
+            if (gone == 1 || t.ToString().IndexOf("Critical Error", StringComparison.OrdinalIgnoreCase) >= 0) { dead = true; return false; }
+            return true;
+        }, IntPtr.Zero);
+        if (!dead && b.HungSince != DateTime.MinValue && (now - b.HungSince).TotalSeconds > 8) dead = Process.GetProcessesByName("WerFault").Length > 0; // "a cesse de fonctionner"
+        if (!dead) return;
+        b.Crashed = true; CloseBox(b);
     }
     const string Lost = "Déconnectée du serveur", Stuck = "Ne répond plus";
     void RaiseAlert(Box b, string what, bool loud)
     {
-        if (!Cfg.Alerts) return;
+        bool auto = b.RelaunchAt != DateTime.MaxValue;
+        if (!Cfg.Alerts && !auto) return;
         b.Alert = what; b.AlertAt = DateTime.Now; b.Slot.ShowAlert(); if (b.Ready) UpdateThumb(b);
-        if (!loud) return;
+        if (!loud || !Cfg.Alerts) return;
         if (Cfg.Sounds) Sound.Play("alerte.wav");
         Native.FlashWindow(Handle, true);
         if (grid && !minimized && Native.GetForegroundWindow() == Handle) return; // la case rouge est deja sous les yeux du joueur
-        Toast.Show(Screen.FromControl(this), Cfg.Names[b.Index], what + " à " + b.AlertAt.ToString("HH:mm"), true, "Relancer", delegate { if (b.Alert != null) Relaunch(b); }, delegate { if (b.Ready) SwitchTo(b); else ShowGrid(); });
+        Toast.Show(Screen.FromControl(this), Cfg.Names[b.Index], auto ? what + ", relance dans quelques secondes" : what + " à " + b.AlertAt.ToString("HH:mm"), true, auto ? "Annuler" : "Relancer",
+            delegate { if (b.Alert == null) return; if (auto) ClearAlert(b); else Relaunch(b); }, delegate { if (b.Ready) SwitchTo(b); else ShowGrid(); });
     }
     void ClearAlert(Box b)
     {
+        b.RelaunchAt = DateTime.MaxValue;
         if (b.Alert == null) return;
         b.Alert = null; b.Slot.ShowAlert(); Toast.CloseFor(Cfg.Names[b.Index]); if (b.Ready) UpdateThumb(b);
     }
@@ -685,7 +738,7 @@ class MainForm : Form
     void SetView(bool g)
     {
         grid = g; back.Enabled = !g; RefreshTabs();
-        foreach (Box x in boxes) { x.Slot.Visible = g && x.Index < Cfg.Count; x.Slot.Invalidate(); if (x.Ready) { Prio(x); UpdateThumb(x); } }
+        foreach (Box x in boxes) { x.Slot.Visible = g && InUse(x); x.Slot.Invalidate(); if (x.Ready) { Prio(x); UpdateThumb(x); } }
         Text = g || Active == null ? "L2 Hub" : "L2 Hub – " + Cfg.Names[Active.Index];
         if (!minimized) LayoutBoxes();
     }
@@ -741,16 +794,18 @@ class MainForm : Form
     void LayoutSlots()
     {
         if (boxes[N - 1] == null) return;
-        int g = S(12), n = Cfg.Count, cols = Cfg.Cols, rows = Cfg.Rows, w = Math.Max(S(60), (area.ClientSize.Width - g * (cols + 1)) / cols), h = Math.Max(S(60), (area.ClientSize.Height - g * (rows + 1)) / rows);
+        int g = S(12), n = ShownCount, cols = Math.Min(Cfg.Cols, n);
+        if (n > Cfg.Count && cols < n && ThumbSize(n, cols + 1, area.ClientSize).Width > ThumbSize(n, cols, area.ClientSize).Width) cols++; // box ponctuelle : on garde les miniatures les plus grandes
+        int rows = Config.RowsFor(n, cols), w = Math.Max(S(60), (area.ClientSize.Width - g * (cols + 1)) / cols), h = Math.Max(S(60), (area.ClientSize.Height - g * (rows + 1)) / rows), pos = 0;
         area.SuspendLayout();
         foreach (Box b in boxes)
         {
-            if (b.Index < n)
+            if (InUse(b))
             {
-                int row = b.Index / cols, left = (cols - Math.Min(cols, n - row * cols)) * (w + g) / 2; // derniere ligne incomplete : centree
-                b.Slot.SetBounds(g + left + b.Index % cols * (w + g), g + row * (h + g), w, h);
+                int row = pos / cols, left = (cols - Math.Min(cols, n - row * cols)) * (w + g) / 2; // derniere ligne incomplete : centree
+                b.Slot.SetBounds(g + left + pos % cols * (w + g), g + row * (h + g), w, h); pos++;
             }
-            b.Slot.Visible = grid && b.Index < n;
+            b.Slot.Visible = grid && InUse(b);
         }
         area.ResumeLayout();
         foreach (Box b in boxes) if (b.Ready) UpdateThumb(b);
@@ -824,7 +879,7 @@ class MainForm : Form
     void Settings()
     {
         bool first = !Cfg.Configured; int y = first ? 62 : 12;
-        using (GDialog f = new GDialog(first ? "Bienvenue" : "Réglages", 720, y + (first ? 508 : 604)))
+        using (GDialog f = new GDialog(first ? "Bienvenue" : "Réglages", 720, y + (first ? 508 : 634)))
         {
             if (first) f.Text0("Indique où se trouve ton jeu et règle le logiciel à ta façon.\nCette fenêtre ne s'affichera plus : tout reste modifiable avec le bouton « Réglages ».", 24, 10, 672, 44, Ui.Muted);
             string[] labels = { "Fichier L2.exe (dossier system)", "Arguments (facultatif)", "Délai entre 2 lancements", "Nombre de box", "Nombre de lignes", "Box par ligne" };
@@ -870,8 +925,9 @@ class MainForm : Form
             GCheck au = new GCheck("Chercher les mises à jour au démarrage"); au.Checked = Cfg.AutoUpdate; if (!first) f.Put(au, 230, y + 448, 460, 28);
             GCheck al = new GCheck("Me prévenir si une box se ferme ou se déconnecte"); al.Checked = Cfg.Alerts; if (!first) f.Put(al, 230, y + 478, 460, 28);
             GCheck so = new GCheck("Son des alertes"); so.Checked = Cfg.Sounds; if (!first) f.Put(so, 230, y + 508, 460, 28);
+            GCheck ar = new GCheck("Relancer toute seule une box qui plante"); ar.Checked = Cfg.AutoRestart; if (!first) f.Put(ar, 230, y + 538, 460, 28);
             bool check = false;
-            if (!first) { GButton chk = f.Btn("Vérifier maintenant", false, 24, y + 556, 170); chk.Click += delegate { check = true; f.DialogResult = DialogResult.OK; }; }
+            if (!first) { GButton chk = f.Btn("Vérifier maintenant", false, 24, y + 586, 170); chk.Click += delegate { check = true; f.DialogResult = DialogResult.OK; }; }
             f.Buttons(first ? "Commencer" : "Enregistrer", first ? "Plus tard" : "Annuler"); f.ActiveControl = path;
             if (first)
                 f.FormClosing += delegate(object o, FormClosingEventArgs e)
@@ -879,14 +935,9 @@ class MainForm : Form
                     if (f.DialogResult != DialogResult.OK || File.Exists(path.Text.Trim().Trim('"'))) return;
                     e.Cancel = true; Ui.Ask(f, "Choisis d'abord le fichier L2.exe de ton jeu (dossier system) avec « Parcourir ».", false); path.Focus();
                 };
-            f.FormClosing += delegate(object o, FormClosingEventArgs e)
-            {
-                if (e.Cancel || f.DialogResult != DialogResult.OK) return;
-                foreach (Box b in boxes) if (b.Index >= count && Busy(b)) { e.Cancel = true; Ui.Ask(f, "« " + Cfg.Names[b.Index] + " » est encore ouverte. Ferme-la avant de réduire le nombre de box.", false); return; }
-            };
             if (f.ShowDialog(this) != DialogResult.OK) return;
-            Cfg.Configured = true; Cfg.Count = count; Cfg.Cols = cols; foreach (Box b in boxes) if (b.Index >= count) ClearAlert(b);
-            Cfg.Path = path.Text.Trim().Trim('"'); Cfg.Args = args.Text.Trim(); Cfg.Delay = sec(); Cfg.AutoUpdate = au.Checked; Cfg.Alerts = al.Checked; Cfg.Sounds = so.Checked;
+            Cfg.Configured = true; Cfg.Count = count; Cfg.Cols = cols; foreach (Box b in boxes) b.Extra = b.Index >= count && (Busy(b) || b.Alert != null); // une box ouverte en trop reste, le temps de la partie
+            Cfg.Path = path.Text.Trim().Trim('"'); Cfg.Args = args.Text.Trim(); Cfg.Delay = sec(); Cfg.AutoUpdate = au.Checked; Cfg.Alerts = al.Checked; Cfg.Sounds = so.Checked; Cfg.AutoRestart = ar.Checked;
             if (!Cfg.Alerts) foreach (Box b in boxes) ClearAlert(b);
             for (int i = 0; i < N; i++) if (names[i].Text.Trim().Length > 0) Cfg.Names[i] = names[i].Text.Trim();
             Cfg.Save();

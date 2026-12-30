@@ -160,6 +160,7 @@ class Canvas : Panel { public Canvas() { DoubleBuffered = true; ResizeRedraw = t
 class GButton : Button
 {
     public bool Primary; bool hot, down;
+    public void NoFocus() { SetStyle(ControlStyles.Selectable, false); } // Entree ou Espace ne doivent pas relancer le dernier bouton clique
     public GButton(string t, bool primary)
     {
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
