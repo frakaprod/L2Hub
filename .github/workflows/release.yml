@@ -1,0 +1,39 @@
+name: Publier
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        id: v
+        shell: bash
+        run: |
+          V=$(tr -d '\r\n ' < version.txt)
+          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "version.txt invalide"; exit 1; }
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if gh release view "v$V" >/dev/null 2>&1; then echo "new=false" >> "$GITHUB_OUTPUT"; else echo "new=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Compiler
+        if: steps.v.outputs.new == 'true'
+        shell: cmd
+        run: |
+          call compiler.bat %GITHUB_REPOSITORY%
+          if errorlevel 1 exit /b 1
+          copy L2Hub.nsi dist\
+      - name: Installateur
+        if: steps.v.outputs.new == 'true'
+        shell: pwsh
+        run: |
+          choco install nsis -y --no-progress
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" /INPUTCHARSET UTF8 "/DVERSION=${{ steps.v.outputs.version }}" dist\L2Hub.nsi
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Release
+        if: steps.v.outputs.new == 'true'
+        shell: bash
+        run: gh release create "v${{ steps.v.outputs.version }}" dist/L2Hub-Setup.exe --title "L2 Hub ${{ steps.v.outputs.version }}" --notes-file nouveautes.txt --target "$GITHUB_SHA"
