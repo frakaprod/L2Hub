@@ -233,7 +233,7 @@ class Box
     public IntPtr Hwnd, Thumb, Candidate;
     public DateTime Started, CandidateSince, AttachedAt, KillAt = DateTime.MaxValue;
     public SlotPanel Slot;
-    public string Alert; public DateTime AlertAt, LastFront, ConnSince, LastConn, HungSince; public bool Hung, Restart, Extra, Crashed; // Extra : box ponctuelle, sa case disparait a la fermeture
+    public string Alert; public DateTime AlertAt, LastFront, ConnSince, LastConn, HungSince; public bool Hung, Restart, Extra, Crashed, Adopted; // Extra : box ponctuelle, sa case disparait a la fermeture
     public DateTime RelaunchAt = DateTime.MaxValue; public readonly List<DateTime> Crashes = new List<DateTime>();
     public bool Ready { get { return Hwnd != IntPtr.Zero && Native.IsWindow(Hwnd); } }
 }
@@ -434,7 +434,7 @@ class MainForm : Form
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
-        LayoutSlots();
+        ReadPlaySize(true); LayoutSlots();
         hookProc = OnForeground;
         hook = Native.SetWinEventHook(3, 3, IntPtr.Zero, hookProc, 0, 0, 0);
         timer.Start();
@@ -506,7 +506,7 @@ class MainForm : Form
         List<Process> l = Unclaimed(DateTime.MinValue);
         if (l.Count == 0 || !Confirm(l.Count + " client(s) L2 déjà ouvert(s). Les reprendre dans le logiciel ?")) return;
         foreach (Process p in l)
-            foreach (Box b in boxes) if (b.Proc == null) { if (!InUse(b)) { b.Extra = true; LayoutSlots(); } b.Proc = p; b.Started = DateTime.Now; b.Slot.Invalidate(); break; }
+            foreach (Box b in boxes) if (b.Proc == null) { if (!InUse(b)) { b.Extra = true; LayoutSlots(); } b.Proc = p; b.Adopted = true; b.Started = DateTime.Now; b.Slot.Invalidate(); break; }
     }
     List<Process> Unclaimed(DateTime since)
     {
@@ -536,7 +536,7 @@ class MainForm : Form
         {
             ProcessStartInfo si = new ProcessStartInfo(Cfg.Path, Cfg.Args);
             si.WorkingDirectory = Path.GetDirectoryName(Cfg.Path); si.UseShellExecute = false;
-            b.Started = DateTime.Now; b.Proc = Process.Start(si);
+            b.Started = DateTime.Now; b.Adopted = false; b.Proc = Process.Start(si);
         }
         catch (Exception ex)
         {
@@ -583,7 +583,7 @@ class MainForm : Form
         foreach (Box b in boxes) if (b.Alert != null) bad = Cfg.Names[b.Index] + " : " + b.Alert.ToLower();
         List<int> st = new List<int>(); foreach (Box b in boxes) if (InUse(b)) st.Add(b.Alert != null ? 3 : b.Ready ? 2 : Busy(b) ? 1 : 0);
         bar.SetState(st.ToArray(), bad.Length > 0 ? bad : n == 0 && queue.Count == 0 ? "" : n + " / " + st.Count + " en jeu" + (queue.Count > 0 ? ", " + queue.Count + " en attente" : ""));
-        if (!moving && !minimized) LayoutBoxes();
+        if (!moving && !minimized) { ReadPlaySize(false); CheckRoom(); LayoutBoxes(); }
         if (pending != null && ready && Enabled && grid && !minimized) { Updater u = pending; pending = null; BeginInvoke((MethodInvoker)delegate { ShowUpdate(u); }); }
         IntPtr fg = Native.GetForegroundWindow();
         Box fb = ByHwnd(fg);
@@ -675,7 +675,7 @@ class MainForm : Form
         Native.EnumWindows(delegate(IntPtr h, IntPtr l)
         {
             uint p; Native.GetWindowThreadProcessId(h, out p);
-            if (p != pid || !Native.IsWindowVisible(h)) return true;
+            if (p != pid || !Native.IsWindowVisible(h) && !b.Adopted) return true; // repris apres un arret brutal : peut etre masquee
             string c = Native.ClassOf(h);
             if (c == "#32770") return true;                       // boite de dialogue
             if (c.IndexOf("Viewport", StringComparison.OrdinalIgnoreCase) >= 0) { sure = h; return false; }
@@ -694,7 +694,8 @@ class MainForm : Form
         b.Hwnd = h; b.AttachedAt = DateTime.Now;
         StripFrame(h);
         if (Native.DwmRegisterThumbnail(Handle, h, out b.Thumb) != 0) b.Thumb = IntPtr.Zero;
-        if (minimized) Native.ShowWindowAsync(h, 7);
+        if (b.Adopted) Native.ShowWindowAsync(h, 8);
+        if (minimized) Native.ShowWindowAsync(h, 0);
         else
         {
             LayoutBoxes(); Native.Pos(h, Handle, Rectangle.Empty, Native.NOMOVE | Native.NOSIZE);
@@ -702,6 +703,12 @@ class MainForm : Form
         }
         Prio(b);
         b.Slot.Invalidate();
+    }
+    void Rethumb(Box b)
+    {
+        if (b.Thumb != IntPtr.Zero) Native.DwmUnregisterThumbnail(b.Thumb);
+        if (Native.DwmRegisterThumbnail(Handle, b.Hwnd, out b.Thumb) != 0) b.Thumb = IntPtr.Zero;
+        UpdateThumb(b);
     }
     static void StripFrame(IntPtr h)
     {
@@ -721,18 +728,31 @@ class MainForm : Form
     }
     void Release(Box b) { DropWindow(b); b.Proc = null; b.KillAt = DateTime.MaxValue; b.Slot.Invalidate(); }
 
+    // L2 replace ses fenetres internes des que sa taille change. Les clients gardent donc toujours la meme taille, celle de la
+    // zone de jeu quand L2 Hub est agrandi, quoi qu'il arrive a la fenetre de L2 Hub. Seules les miniatures changent d'echelle.
+    Size play, seen; bool small;
+    bool Fits { get { return area.ClientSize.Width >= play.Width && area.ClientSize.Height >= play.Height; } }
+    void ReadPlaySize(bool now)
+    {   // retenue seulement si elle est stable : pas de taille intermediaire pendant une animation ou un changement de barre
+        if (WindowState != FormWindowState.Maximized || moving || area.ClientSize.Width < S(400) || area.ClientSize.Height < S(250)) return;
+        Size c = area.ClientSize; if (now || play.IsEmpty || c == seen) play = c; seen = c;
+    }
     void LayoutBoxes()
     {
-        if (minimized || !IsHandleCreated) return;
-        Rectangle t = area.RectangleToScreen(area.ClientRectangle);
+        if (minimized || !IsHandleCreated || play.IsEmpty || WindowState == FormWindowState.Minimized) return;
+        Rectangle t = new Rectangle(area.PointToScreen(Point.Empty), play);
+        if (!Fits) t.Location = new Point(SystemInformation.VirtualScreen.Right + 100, SystemInformation.VirtualScreen.Top); // L2 Hub reduit : hors de l'ecran, les miniatures restent en direct
         foreach (Box b in boxes)
         {
             if (b == null || !b.Ready || Native.IsIconic(b.Hwnd)) { if (b != null && b.Ready) Native.ShowWindowAsync(b.Hwnd, 4); continue; }
             StripFrame(b.Hwnd);
             Native.RECT r; Native.GetWindowRect(b.Hwnd, out r);
-            if (r.L != t.X || r.T != t.Y || r.R - r.L != t.Width || r.B - r.T != t.Height) Native.Pos(b.Hwnd, IntPtr.Zero, t, Native.NOZORDER);
+            uint same = r.R - r.L == t.Width && r.B - r.T == t.Height ? Native.NOSIZE : 0;
+            if (same == 0 || r.L != t.X || r.T != t.Y) Native.Pos(b.Hwnd, IntPtr.Zero, t, Native.NOZORDER | same);
         }
     }
+    // Une box ouverte a besoin de toute sa taille : si L2 Hub devient trop petit, on revient a la grille.
+    void CheckRoom() { if (!grid && !moving && !minimized && WindowState == FormWindowState.Normal && !Fits) { small = false; ShowGrid(); } }
     // Ordre voulu : box active, puis le logiciel, puis les autres box cachees derriere lui.
     void FixZ(bool raise)
     {
@@ -786,12 +806,17 @@ class MainForm : Form
     {
         SetView(true);
         if (WindowState == FormWindowState.Minimized) return;
+        if (small) { small = false; WindowState = FormWindowState.Normal; } // L2 Hub retrouve sa taille reduite
         Native.SetForegroundWindow(Handle); FixZ(false);
     }
     void SwitchTo(Box b)
     {
         if (!b.Ready) return;
-        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Maximized;
+        if (WindowState != FormWindowState.Maximized && (WindowState == FormWindowState.Minimized || !Fits))
+        {
+            if (WindowState == FormWindowState.Normal) small = true;
+            WindowState = FormWindowState.Maximized; ReadPlaySize(true);
+        }
         ClearAlert(b); SetActive(b); Native.SetForegroundWindow(b.Hwnd);
     }
     Box ByHwnd(IntPtr h) { if (h != IntPtr.Zero) foreach (Box b in boxes) if (b.Hwnd == h) return b; return null; }
@@ -801,7 +826,7 @@ class MainForm : Form
         if (exiting) return;
         Box b = ByHwnd(h);
         if (b == null || minimized) return;
-        if (grid || b != Active) { if (Settled(b)) SetActive(b); else FixZ(false); }
+        if (grid || b != Active) { if (Settled(b)) SwitchTo(b); else FixZ(false); }
         else FixZ(false);
     }
     protected override void OnActivated(EventArgs e) { base.OnActivated(e); if (minimized || exiting || boxes[N - 1] == null) return;
@@ -809,14 +834,16 @@ class MainForm : Form
     }
     protected override void OnMove(EventArgs e) { base.OnMove(e); if (area != null && Size == sizeAtMove) LayoutBoxes(); }
     protected override void OnResizeBegin(EventArgs e) { base.OnResizeBegin(e); moving = true; sizeAtMove = Size; }
-    protected override void OnResizeEnd(EventArgs e) { base.OnResizeEnd(e); moving = false; LayoutBoxes(); }
+    protected override void OnResizeEnd(EventArgs e) { base.OnResizeEnd(e); moving = false; CheckRoom(); LayoutBoxes(); }
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
         bool m = WindowState == FormWindowState.Minimized;
-        if (m == minimized || boxes[N - 1] == null) return;
+        if (boxes[N - 1] == null) return;
+        if (m == minimized) { if (!m && !grid && IsHandleCreated) BeginInvoke((MethodInvoker)CheckRoom); return; }
         minimized = m;
-        foreach (Box b in boxes) if (b.Ready) Native.ShowWindowAsync(b.Hwnd, m ? 7 : 4);
+        // masquees et non reduites : une fenetre reduite recoit une taille minuscule, ce qui deplace l'interface du jeu
+        foreach (Box b in boxes) if (b.Ready) { Native.ShowWindowAsync(b.Hwnd, m ? 0 : 8); if (!m) Rethumb(b); }
         if (!m && !grid) BeginInvoke((MethodInvoker)delegate { if (!grid && Active != null) SwitchTo(Active); });
     }
     protected override void WndProc(ref Message m)
@@ -985,7 +1012,7 @@ class MainForm : Form
             if (!Cfg.Alerts) foreach (Box b in boxes) ClearAlert(b);
             for (int i = 0; i < N; i++) if (names[i].Text.Trim().Length > 0) Cfg.Names[i] = names[i].Text.Trim();
             Cfg.Save();
-            PlaceBar(); LayoutSlots(); foreach (Box b in boxes) b.Slot.Invalidate();
+            SuspendLayout(); PlaceBar(); ResumeLayout(true); ReadPlaySize(true); LayoutSlots(); LayoutBoxes(); foreach (Box b in boxes) b.Slot.Invalidate();
             if (check) CheckUpdate(true);
         }
     }
