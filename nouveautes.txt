@@ -1,2 +1,3 @@
-- Correction : une box que tu fermes toi-même, depuis L2 Hub ou depuis le jeu, n'est plus prise pour un plantage et n'est plus relancée
-- Les vrais plantages sont toujours relancés tout seuls
+- Correction : ouvrir une box n'agrandit plus L2 Hub à tout l'écran. Le jeu s'ouvre dans la place que tu as donnée au logiciel, par exemple à côté de Discord.
+- L2 Hub se rouvre à la même place et à la même taille que la dernière fois
+- Réduire ou rapetisser L2 Hub ne déplace toujours pas les fenêtres dans le jeu
