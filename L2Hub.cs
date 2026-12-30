@@ -79,7 +79,7 @@ class Config
 {
     public string Path = "", Args = "";
     public int Delay = 8, Hotkeys = 0;
-    public bool Fit = true, AutoUpdate = true;
+    public bool Fit = true, AutoUpdate = true, Configured = false; // Configured : premiere configuration validee
     public string[] Names = { "Box 1", "Box 2", "Box 3", "Box 4", "Box 5", "Box 6" };
 
     static string FileName
@@ -104,6 +104,7 @@ class Config
                 if (k == "path") c.Path = v;
                 else if (k == "args") c.Args = v;
                 else if (k == "fit") c.Fit = v == "1";
+                else if (k == "configured") c.Configured = v == "1";
                 else if (k == "autoupdate") c.AutoUpdate = v == "1";
                 else if (k.StartsWith("name") && int.TryParse(k.Substring(4), out n) && n >= 0 && n < c.Names.Length) c.Names[n] = v;
                 else if (int.TryParse(v, out n))
@@ -120,7 +121,7 @@ class Config
     {
         List<string> l = new List<string>();
         l.Add("path=" + Path); l.Add("args=" + Args); l.Add("delay=" + Delay);
-        l.Add("hotkeys=" + Hotkeys); l.Add("fit=" + (Fit ? "1" : "0")); l.Add("autoupdate=" + (AutoUpdate ? "1" : "0"));
+        l.Add("hotkeys=" + Hotkeys); l.Add("fit=" + (Fit ? "1" : "0")); l.Add("configured=" + (Configured ? "1" : "0")); l.Add("autoupdate=" + (AutoUpdate ? "1" : "0"));
         for (int i = 0; i < Names.Length; i++) l.Add("name" + i + "=" + Names[i]);
         try { File.WriteAllLines(FileName, l.ToArray()); } catch (Exception) { }
     }
@@ -296,7 +297,8 @@ class MainForm : Form
         SetHotkeys(true);
         timer.Start();
         if (Cfg.AutoUpdate) CheckUpdate(false);
-        if (!File.Exists(Cfg.Path)) Settings(); else OfferAdopt();
+        if (!Cfg.Configured) Settings(); // une seule fois, au premier lancement
+        if (File.Exists(Cfg.Path)) OfferAdopt();
         ready = true;
     }
 
@@ -668,7 +670,8 @@ class MainForm : Form
     }
     void Settings()
     {
-        using (Form f = Dialog("Réglages", 560, 474))
+        bool first = !Cfg.Configured; int top = first ? 64 : 0;
+        using (Form f = Dialog(first ? "Première configuration" : "Réglages", 560, 474))
         {
             string[] labels = { "Fichier L2.exe (dossier system)", "Arguments (facultatif)", "Délai entre 2 lancements (s)", "Raccourcis", "Taille des box", "Noms des box" };
             for (int i = 0; i < labels.Length; i++) { Label l = new Label(); l.Text = labels[i]; l.SetBounds(S(16), S(19 + i * 40), S(200), S(22)); f.Controls.Add(l); }
@@ -688,10 +691,24 @@ class MainForm : Form
             CheckBox au = new CheckBox(); au.Text = "Chercher les mises à jour au démarrage"; au.Checked = Cfg.AutoUpdate; au.SetBounds(S(220), S(342), S(324), S(24));
             Button chk = new Button(); chk.Text = "Vérifier maintenant"; chk.SetBounds(S(220), S(374), S(158), S(30)); bool check = false;
             chk.Click += delegate { check = true; f.DialogResult = DialogResult.OK; };
+            chk.Visible = !first;
             f.Controls.AddRange(new Control[] { path, br, args, del, hk, fit, ver, au, chk }); OkButton(f);
             Button no = new Button(); no.Text = "Annuler"; no.DialogResult = DialogResult.Cancel; no.SetBounds(f.ClientSize.Width - S(200), f.ClientSize.Height - S(42), S(90), S(30)); f.Controls.Add(no); f.CancelButton = no; f.ActiveControl = path;
+            if (first)
+            {
+                foreach (Control c in f.Controls) c.Top += S(top);
+                f.ClientSize = new Size(f.ClientSize.Width, f.ClientSize.Height + S(top));
+                Label hi = new Label(); hi.SetBounds(S(16), S(14), S(528), S(56)); f.Controls.Add(hi);
+                hi.Text = "Bienvenue dans L2 Hub ! Indique où se trouve ton jeu et règle le logiciel à ta façon.\nCette fenêtre ne s'affichera plus. Tu pourras tout modifier avec le bouton « Réglages ».";
+                no.Text = "Plus tard";
+                f.FormClosing += delegate(object o, FormClosingEventArgs e)
+                {
+                    if (f.DialogResult != DialogResult.OK || File.Exists(path.Text.Trim().Trim('"'))) return;
+                    e.Cancel = true; MessageBox.Show(f, "Choisis d'abord le fichier L2.exe de ton jeu (dossier system) avec « Parcourir ».", "L2 Hub"); path.Focus();
+                };
+            }
             if (f.ShowDialog(this) != DialogResult.OK) return;
-            SetHotkeys(false);
+            SetHotkeys(false); Cfg.Configured = true;
             Cfg.Path = path.Text.Trim().Trim('"'); Cfg.Args = args.Text.Trim(); Cfg.Delay = (int)del.Value; Cfg.Hotkeys = hk.SelectedIndex; Cfg.Fit = fit.SelectedIndex == 0; Cfg.AutoUpdate = au.Checked;
             for (int i = 0; i < N; i++) if (names[i].Text.Trim().Length > 0) Cfg.Names[i] = names[i].Text.Trim();
             Cfg.Save(); SetHotkeys(true); UpdateFitText(); LayoutBoxes();

@@ -1,1 +1,2 @@
-- Première version installable, avec mises à jour automatiques
+- Configuration demandée au premier lancement, une seule fois
+- Tout reste modifiable avec le bouton « Réglages »
