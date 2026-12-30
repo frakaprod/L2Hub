@@ -255,7 +255,7 @@ class MainForm : Form
         area.MouseDown += delegate { if (!grid && Active != null) SwitchTo(Active); };
         bar = new FlowLayoutPanel(); bar.Dock = DockStyle.Top; bar.Height = S(40); bar.Padding = new Padding(S(4)); bar.WrapContents = false;
         AddButton("▶ Tout lancer", delegate { foreach (Box b in boxes) Enqueue(b); });
-        AddButton("Grille", delegate { ShowGrid(); });
+        AddButton("Retour à la grille", delegate { ShowGrid(); });
         bFit = AddButton("", delegate { Cfg.Fit = !Cfg.Fit; Cfg.Save(); UpdateFitText(); LayoutBoxes(); if (!grid && Active != null) SwitchTo(Active); });
         AddButton("Réglages", delegate { Settings(); });
         AddButton("Tout fermer", delegate { if (AnyAlive() && Confirm("Fermer toutes les box ?")) { queue.Clear(); foreach (Box b in boxes) CloseBox(b); } });
