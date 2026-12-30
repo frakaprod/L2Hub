@@ -716,11 +716,18 @@ class MainForm : Form
     }
 
     // ---------- Fermeture ----------
+    // L2 plante quand on lui demande de se fermer (messages "a cesse de fonctionner") :
+    // on arrete donc directement le processus. La demande classique ne sert que si Windows refuse.
     void CloseBox(Box b)
     {
         if (b.Proc == null) return;
-        if (b.Ready) { Native.PostMessage(b.Hwnd, 0x10, IntPtr.Zero, IntPtr.Zero); b.KillAt = DateTime.Now.AddSeconds(5); }
-        else b.KillAt = DateTime.Now;
+        b.KillAt = DateTime.Now.AddSeconds(5);
+        try { b.Proc.Kill(); }
+        catch (Exception)
+        {
+            if (HasExited(b)) return;
+            if (b.Ready) Native.PostMessage(b.Hwnd, 0x10, IntPtr.Zero, IntPtr.Zero);
+        }
     }
     protected override void OnFormClosing(FormClosingEventArgs e)
     {

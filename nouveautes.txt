@@ -1,1 +1,2 @@
+- Correction : fermer une box n'affiche plus « L2 a cessé de fonctionner »
 - Les bandes noires autour du jeu, dans la grille, sont remplacées par un cadre cuir et or
