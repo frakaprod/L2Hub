@@ -88,6 +88,7 @@ Section "Uninstall"
   SetShellVarContext current
   Delete "$APPDATA\L2Hub\config.ini"
   Delete "$APPDATA\L2Hub\comptes.dat"
+  RMDir /r "$APPDATA\L2Hub\ecrans"
   RMDir "$APPDATA\L2Hub"
   keep:
 SectionEnd

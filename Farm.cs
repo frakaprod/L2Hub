@@ -40,7 +40,7 @@ class FarmHit { public Point At; public double Scale, Score; public bool On; }
 static class FarmFinder
 {
     const int R = 44; // rayon du modele, en pixels
-    static readonly double[] Scales = { 1, 1.25, 1.5, 1.75, 2, .9, .8, 1.1 }; // le jeu peut etre agrandi par le reglage d'affichage de Windows
+    static readonly double[] Scales = { 1, 1.25, 1.5, 1.75, 2, .9, .8, 1.1, 1.2, 2.25, 2.5, 3 }; // le jeu peut etre agrandi par le reglage d'affichage de Windows
     static Bitmap model;
     class Mask { public int R; public int[] X, Y; public float[] V; }
     static readonly Dictionary<string, Mask> cache = new Dictionary<string, Mask>();
@@ -297,20 +297,33 @@ partial class MainForm
     }
     // Depannage : trace ecrite seulement si un fichier journal.txt existe deja a cote du programme.
     static void FarmLog(string t) { string f = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "journal.txt"); if (BuildInfo.Version != "1.8.9" && !File.Exists(f)) return; try { File.AppendAllText(f, DateTime.Now.ToString("HH:mm:ss.fff ") + t + "\r\n"); } catch (Exception) { } }
-    double backScale; // echelle du bouton dans les images d'arriere-plan, une fois trouvee : recherche bien plus courte
-    static Task<Shot> Peek(IntPtr h) { return Task.Run(delegate { using (Bitmap b = Native.Picture(h)) return b == null ? null : Shot.From(b); }); }
+    // Image d'une box a la taille reelle du jeu, meme cachee. Si Windows ne la donne pas et que la box est devant, on la lit a l'ecran.
+    Task<Bitmap> Snap(IntPtr h)
+    {
+        bool front = !farming && Native.GetForegroundWindow() == h; return Task.Run(delegate
+        {
+            Bitmap b = Native.Picture(h); if (!front || b != null && !Dark(b)) return b; if (b != null) b.Dispose();
+            Native.RECT c; Point p = Point.Empty; Native.GetClientRect(h, out c); Native.ClientToScreen(h, ref p); if (c.R < 120 || c.B < 120) return null;
+            b = new Bitmap(c.R, c.B, PixelFormat.Format32bppRgb); using (Graphics g = Graphics.FromImage(b)) g.CopyFromScreen(p, Point.Empty, b.Size); return Native.Real(b, Native.Stretch(h));
+        });
+    }
+    static bool Dark(Bitmap b) { for (int y = 1; y < 24; y++) for (int x = 1; x < 24; x++) { Color c = b.GetPixel(b.Width * x / 24, b.Height * y / 24); if (c.R + c.G + c.B > 24) return false; } return true; }
+    async Task<Shot> Peek(IntPtr h) { using (Bitmap b = await Snap(h)) return b == null ? null : await Task.Run(delegate { return Shot.From(b); }); }
+    // Affichage du PC : taille des textes de Windows et agrandissement du jeu. S'il change, les mesures memorisees sont refaites.
+    void CheckDisplay(IntPtr h) { string d = (int)Math.Round(Ui.Scale * 100) + "/" + (int)Math.Round(Native.Stretch(h) * 100); if (d == Cfg.Display) return; FarmLog("affichage " + d + " (avant : " + Cfg.Display + ")"); Cfg.Display = d; Cfg.Zoom = 1; Cfg.FarmScale = 0; foreach (Box b in boxes) b.Hit = b.Back = null; Cfg.Save(); }
+    void Learn(double zoom) { if (Math.Abs(zoom - Cfg.Zoom) > .005) { Cfg.Zoom = zoom; FarmLog("taille des boutons : x" + zoom); Cfg.Save(); } }
     // Etat de l'auto-farm lu sans afficher la box. null : illisible. Box.Look = 1 si l'image est bonne mais sans bouton.
     async Task<bool?> FarmLook(Box b)
     {
-        string name = Cfg.Names[b.Index]; IntPtr h = b.Hwnd; b.Look = 0; double k = Native.Stretch(h);
-        if (Native.IsIconic(h) || k > 1.01 && Cfg.FarmScale == 0) return null;
+        string name = Cfg.Names[b.Index]; IntPtr h = b.Hwnd; b.Look = 0; double k = Native.Stretch(h); CheckDisplay(h);
+        if (Native.IsIconic(h)) return null; bool other = false; foreach (Box x in boxes) if (x != b && x.Back != null) other = true;
         for (int i = 0; i < 2; i++)
         {
             Shot s = await Peek(h); if (s == null || exiting || h != b.Hwnd) { FarmLog(name + " : pas d'image"); return null; }
             float max = 0; foreach (float q in s.G) if (q > max) max = q; if (max < 8) { FarmLog(name + " : image noire"); return null; }
-            double known = backScale; FarmHit last = b.Back, hit = await Task.Run(delegate { return FarmFinder.Find(s, last, known); }); if (exiting || h != b.Hwnd) return null;
+            double known = i == 0 || other ? Cfg.Zoom : 0; FarmHit last = b.Back, hit = await Task.Run(delegate { return FarmFinder.Find(s, last, known); }); if (exiting || h != b.Hwnd) return null;
             if (hit == null) { b.Look = 1; b.Back = null; await Task.Delay(120); continue; } // effet a l'ecran devant le bouton ? deuxieme lecture
-            b.Look = 2; b.Back = hit; backScale = hit.Scale; FarmLog(name + " : bouton " + (hit.On ? "allume" : "eteint") + " en " + hit.At + " x" + hit.Scale + " score " + hit.Score.ToString("0.00") + ", image " + s.W + "x" + s.H + ", echelle " + k); return hit.On;
+            b.Look = 2; b.Back = hit; Learn(hit.Scale); FarmLog(name + " : bouton " + (hit.On ? "allume" : "eteint") + " en " + hit.At + " x" + hit.Scale + " score " + hit.Score.ToString("0.00") + ", image " + s.W + "x" + s.H + ", echelle " + k); return hit.On;
         }
         FarmLog(name + " : bouton introuvable"); return null;
     }
@@ -319,7 +332,7 @@ partial class MainForm
     {
         string name = Cfg.Names[b.Index]; IntPtr h = b.Hwnd; uint keep = Native.NOMOVE | Native.NOSIZE;
         if (!b.Detached) { Rectangle c0 = ClientOf(b); Point want = area.PointToScreen(Point.Empty); if (c0.Location != want) Native.Pos(h, IntPtr.Zero, new Rectangle(want, Size.Empty), Native.NOZORDER | Native.NOSIZE); } // rangee hors de l'ecran
-        Native.SetForegroundWindow(h); double f = Native.Stretch(h) > 1.01 ? Cfg.FarmScale / b.Back.Scale : 1; Point p = Point.Empty; bool there = false;
+        Native.SetForegroundWindow(h); double f = Native.Stretch(h); Point p = Point.Empty; bool there = false;
         for (int i = 0; i < 16 && !there; i++)
         {
             await Task.Delay(50); if (exiting || !b.Ready) return b.Farming;

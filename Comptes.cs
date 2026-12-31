@@ -50,25 +50,68 @@ static class Vault
     public static Account Get(string id) { if (id.Length > 0) foreach (Account a in All) if (a.Id == id) return a; return null; }
 }
 
-// Recherche d'un bouton rectangulaire du jeu (login.png, agree.png, confirm.png).
+// Ecrans montres par le joueur quand son client ne ressemble pas a celui de reference. Ranges avec les reglages, valables pour ce PC.
+static class Taught
+{
+    public static string Dir { get { return Path.Combine(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "L2Hub"), "ecrans"); } }
+    public static bool Has(string n) { return File.Exists(Path.Combine(Dir, n)); }
+    public static bool Any { get { return Directory.Exists(Dir) && Directory.GetFiles(Dir).Length > 0; } }
+    public static bool End { get { return Has("fin.txt"); } } // le joueur a confirme que le dernier ecran connu mene a la selection du personnage
+    public static List<string> Next() { List<string> l = new List<string>(); for (int i = 1; i <= 6; i++) if (Has("suite" + i + ".png")) l.Add("@suite" + i); return l; }
+    public static void Forget() { try { Directory.Delete(Dir, true); } catch (Exception) { } Sight.Reset(); }
+    // Garde l'image du bouton autour du point clique.
+    public static void Keep(Bitmap b, Point p, string name, int w, int h)
+    {
+        Directory.CreateDirectory(Dir); int x = Math.Max(0, Math.Min(b.Width - w, p.X - w / 2)), y = Math.Max(0, Math.Min(b.Height - h, p.Y - h / 2));
+        using (Bitmap c = new Bitmap(w, h, PixelFormat.Format32bppRgb)) { using (Graphics g = Graphics.FromImage(c)) g.DrawImage(b, new Rectangle(0, 0, w, h), x, y, w, h, GraphicsUnit.Pixel); c.Save(Path.Combine(Dir, name + ".png"), ImageFormat.Png); }
+        Sight.Reset();
+    }
+    // Pour chaque champ : decalage par rapport au bouton, puis distance jusqu'aux bords gauche et droit.
+    public static void Fields(Bitmap b, Point button, Point login, Point pass)
+    {
+        Shot s = Shot.From(b); List<string> l = new List<string>(); foreach (Point p in new Point[] { login, pass }) { l.Add((p.X - button.X).ToString()); l.Add((p.Y - button.Y).ToString()); l.Add(Edge(s, p, -1).ToString()); l.Add(Edge(s, p, 1).ToString()); }
+        File.WriteAllText(Path.Combine(Dir, "login.txt"), string.Join(",", l.ToArray()));
+    }
+    // Avance depuis le point clique tant que le fond du champ reste uni.
+    static int Edge(Shot s, Point p, int way)
+    {
+        List<float> v = new List<float>(); for (int x = -20; x <= 20; x++) if (p.X + x >= 0 && p.X + x < s.W) v.Add(s.G[p.Y * s.W + p.X + x]); v.Sort(); float back = v[v.Count / 3]; int n = 0;
+        for (; n < 260; n++) { int x = p.X + way * n; if (x < 0 || x >= s.W) break; bool wall = false; for (int y = Math.Max(0, p.Y - 3); y <= Math.Min(s.H - 1, p.Y + 3); y++) if (Math.Abs(s.G[y * s.W + x] - back) > 22) wall = true; if (wall) break; }
+        return n < 25 ? 70 : Math.Max(1, n - 1); // du texte deja present sous le clic : largeur habituelle
+    }
+    public static int[] Fields()
+    {
+        try { string[] p = File.ReadAllText(Path.Combine(Dir, "login.txt")).Split(','); int[] r = new int[8]; for (int i = 0; i < 8; i++) r[i] = int.Parse(p[i]); return r; } catch (Exception) { return null; }
+    }
+}
+
+// Recherche d'un bouton rectangulaire du jeu : login.png, agree.png, confirm.png, ou @nom pour un ecran montre par le joueur.
 class Sight
 {
-    public Point At; public double Scale, Score; // At : centre du bouton dans l'image
+    public Point At; public double Scale, Score; public string Name; // At : centre du bouton dans l'image
+    // Zone de texte d'un champ (0 login, 1 mot de passe).
+    public Rectangle Field(int n)
+    {
+        int[] f = Name[0] == '@' ? Taught.Fields() : null; double h = 6.5 * Scale;
+        if (f != null) return Rectangle.FromLTRB(At.X + f[4 * n] - f[4 * n + 2], At.Y + f[4 * n + 1] - 6, At.X + f[4 * n] + f[4 * n + 3], At.Y + f[4 * n + 1] + 7);
+        double cx = 76 * Scale, cy = (n == 0 ? -53.5 : -31.5) * Scale, w = 72 * Scale; return Rectangle.FromLTRB((int)(At.X + cx - w), (int)(At.Y + cy - h), (int)(At.X + cx + w), (int)(At.Y + cy + h));
+    }
     class Mask { public int W, H; public float[] V; }
     static readonly Dictionary<string, Mask> cache = new Dictionary<string, Mask>();
     static readonly Dictionary<string, Sight> seen = new Dictionary<string, Sight>();
+    public static void Reset() { lock (cache) cache.Clear(); lock (seen) seen.Clear(); }
     static Mask Model(string name, double f)
     {
         string key = name + f; Mask m;
         lock (cache)
         {
             if (cache.TryGetValue(key, out m)) return m;
-            using (Bitmap src = new Bitmap(new MemoryStream(Ui.Res(name + ".png"))))
+            using (Bitmap src = new Bitmap(new MemoryStream(name[0] == '@' ? File.ReadAllBytes(Path.Combine(Taught.Dir, name.Substring(1) + ".png")) : Ui.Res(name + ".png"))))
             {
                 int w = Math.Max(4, (int)Math.Round(src.Width * f)), h = Math.Max(4, (int)Math.Round(src.Height * f)); Shot s;
                 using (Bitmap b = new Bitmap(w, h, PixelFormat.Format32bppRgb)) { using (Graphics g = Graphics.FromImage(b)) { g.InterpolationMode = f < 1 ? InterpolationMode.HighQualityBilinear : InterpolationMode.HighQualityBicubic; g.PixelOffsetMode = PixelOffsetMode.HighQuality; using (ImageAttributes a = new ImageAttributes()) { a.SetWrapMode(WrapMode.TileFlipXY); g.DrawImage(src, new Rectangle(0, 0, w, h), 0, 0, src.Width, src.Height, GraphicsUnit.Pixel, a); } } s = Shot.From(b); }
                 double sum = 0, sq = 0; foreach (float v in s.G) sum += v; float mean = (float)(sum / s.G.Length); m = new Mask(); m.W = w; m.H = h; m.V = s.G;
-                for (int i = 0; i < m.V.Length; i++) { m.V[i] -= mean; sq += m.V[i] * m.V[i]; } float inv = (float)(1 / Math.Sqrt(sq)); for (int i = 0; i < m.V.Length; i++) m.V[i] *= inv;
+                for (int i = 0; i < m.V.Length; i++) { m.V[i] -= mean; sq += m.V[i] * m.V[i]; } float inv = (float)(1 / Math.Sqrt(Math.Max(1, sq))); for (int i = 0; i < m.V.Length; i++) m.V[i] *= inv;
             }
             cache[key] = m; return m;
         }
@@ -79,26 +122,26 @@ class Sight
         double a = 0, b = 0, c = 0; int k = 0; for (int j = 0; j < m.H; j++) { int o = (y + j) * s.W + x; for (int i = 0; i < m.W; i++, k++) { float g = s.G[o + i]; a += g * m.V[k]; b += g; c += g * g; } }
         double v = c - b * b / m.V.Length; return v < m.V.Length * 9 ? 0 : a / Math.Sqrt(v);
     }
-    static Sight Around(Shot s, string name, double scale, int x, int y, int d)
-    {   // x, y : coin haut gauche suppose
-        Mask m = Model(name, scale); Sight r = new Sight(); r.Scale = scale; r.Score = -1; int bx = 0, by = 0;
-        for (int j = -d; j <= d; j++) for (int i = -d; i <= d; i++) { double v = Match(s, m, x + i, y + j); if (v > r.Score) { r.Score = v; bx = x + i; by = y + j; } }
-        r.At = new Point(bx + m.W / 2, by + m.H / 2); return r;
+    static Sight Around(Shot s, string name, double scale, int cx, int cy, int d)
+    {   // cx, cy : centre suppose
+        Mask m = Model(name, scale); Sight r = new Sight(); r.Name = name; r.Scale = scale; r.Score = -1; int x = cx - m.W / 2, y = cy - m.H / 2;
+        for (int j = -d; j <= d; j++) for (int i = -d; i <= d; i++) { double v = Match(s, m, x + i, y + j); if (v > r.Score) { r.Score = v; r.At = new Point(cx + i, cy + j); } }
+        return r;
     }
-    // full : balayer le centre de l'image si le bouton n'est pas a sa derniere place connue.
-    public static Sight Find(Shot s, string name, double stretch, bool full)
+    public const double Good = .8;
+    // full : balayer l'image si le bouton n'est pas a sa derniere place connue.
+    public static Sight Find(Shot s, string name, double scale, bool full)
     {
-        const double Good = .85; string key = name + s.W + "x" + s.H; Sight last; lock (seen) seen.TryGetValue(key, out last);
-        if (last != null) { Mask m = Model(name, last.Scale); Sight r = Around(s, name, last.Scale, last.At.X - m.W / 2, last.At.Y - m.H / 2, 2); if (r.Score >= Good) return r; }
+        string key = name + s.W + "x" + s.H; Sight last; lock (seen) seen.TryGetValue(key, out last);
+        if (last != null) { Sight r = Around(s, name, last.Scale, last.At.X, last.At.Y, 2); if (r.Score >= Good) return r; }
         if (!full) return null;
-        const int K = 2; Shot t = s.Small(K); Sight best = null;
-        foreach (double scale in stretch > 1.01 ? new double[] { 1, stretch, 1 / stretch } : new double[] { 1 })
-        {
-            Mask m = Model(name, scale / K); int x0 = t.W / 5, x1 = t.W * 4 / 5 - m.W, y0 = t.H / 8, y1 = t.H - m.H; if (x1 <= x0 || y1 <= y0) continue; object door = new object(); double top = -1; int tx = 0, ty = 0;
-            Parallel.For(y0, y1, delegate(int y) { double h = -1; int hx = 0; for (int x = x0; x < x1; x++) { double v = Match(t, m, x, y); if (v > h) { h = v; hx = x; } } lock (door) if (h > top) { top = h; tx = hx; ty = y; } });
-            if (top < .5) continue; Sight r = Around(s, name, scale, tx * K, ty * K, 3); if (best == null || r.Score > best.Score) best = r;
-        }
-        if (best == null || best.Score < Good) return null;
+        int K = scale >= 1.8 ? 4 : 2; Shot t = s.Small(K); Mask m = Model(name, scale / K); int x0 = t.W / 10, x1 = t.W * 9 / 10 - m.W, y0 = t.H / 8, y1 = t.H - m.H; if (x1 <= x0 || y1 <= y0) return null;
+        object door = new object(); double top = -1; int tx = 0, ty = 0;
+        Parallel.For(y0, y1, delegate(int y) { double h = -1; int hx = 0; for (int x = x0; x < x1; x++) { double v = Match(t, m, x, y); if (v > h) { h = v; hx = x; } } lock (door) if (h > top) { top = h; tx = hx; ty = y; } });
+        if (top < .45) return null; Sight best = Around(s, name, scale, (tx + m.W / 2) * K, (ty + m.H / 2) * K, K + 2);
+        if (name[0] != '@') // taille exacte : on affine autour de l'echelle essayee
+            foreach (double q in new double[] { .04, .02 }) if (best.Score > .5 && best.Score < .95) { Sight a = Around(s, name, best.Scale * (1 + q), best.At.X, best.At.Y, 2), b = Around(s, name, best.Scale * (1 - q), best.At.X, best.At.Y, 2); if (a.Score > best.Score) best = a; if (b.Score > best.Score) best = b; }
+        if (best.Score < Good) return null;
         lock (seen) seen[key] = best; return best;
     }
 }
@@ -150,7 +193,7 @@ partial class MainForm
                     e.Click += delegate { act = delegate { EditAccount(a, owner, false); }; f.DialogResult = DialogResult.Retry; };
                     d.Click += delegate { act = delegate { if (Ui.Ask(owner, "Supprimer le compte « " + a.Name + " » de L2 Hub ?", true)) { Vault.All.Remove(a); Vault.Save(); } }; f.DialogResult = DialogResult.Retry; };
                 }
-                f.Buttons("Fermer", null); GButton add = f.Btn("Ajouter un compte", n == 0, 24, f.Full - 48, 170); add.Click += delegate { act = delegate { EditAccount(null, owner, false); }; f.DialogResult = DialogResult.Retry; };
+                f.Buttons("Fermer", null); if (Taught.Any) { GButton fo = f.Btn("Oublier les écrans", false, 204, f.Full - 48, 150); fo.Click += delegate { act = delegate { if (Ui.Ask(owner, "Oublier les écrans que tu as montrés à L2 Hub ?", true)) Taught.Forget(); }; f.DialogResult = DialogResult.Retry; }; } GButton add = f.Btn("Ajouter un compte", n == 0, 24, f.Full - 48, 170); add.Click += delegate { act = delegate { EditAccount(null, owner, false); }; f.DialogResult = DialogResult.Retry; };
                 f.ShowDialog(owner);
             }
             if (act == null) break; act();
@@ -164,7 +207,7 @@ partial class MainForm
     {
         b.Acct = ""; b.Step = 0; Account a = Vault.Get(Cfg.Acct[b.Index]); if (a == null) return;
         foreach (Box x in boxes) if (x != b && x.Proc != null && x.Acct == a.Id) { Toast.Show(Screen.FromControl(this), Cfg.Names[b.Index], "Compte « " + a.Name + " » déjà en jeu", false, null, null, null); return; }
-        b.Acct = a.Id; b.Step = 1; b.StepEnd = DateTime.Now.AddMinutes(4);
+        b.Acct = a.Id; b.Step = 1; b.Offered = false; b.Known = DateTime.MaxValue; b.StepEnd = DateTime.Now.AddMinutes(4);
     }
     void EndLogin(Box b, string why)
     {
@@ -179,31 +222,79 @@ partial class MainForm
         try { while (!exiting && b.Step > 0 && b.Ready && h == b.Hwnd) { await LoginStep(b, h); await Task.Delay(300); } } catch (Exception x) { FarmLog(x.ToString()); }
         b.Looking = false;
     }
-    static readonly string[][] Wanted = { null, new string[] { "login" }, new string[] { "agree", "confirm", "login" }, new string[] { "confirm", "agree" }, new string[] { "confirm" } };
+    static readonly double[] Zooms = { 1, 1.25, 1.5, 2, 1.1, 1.75, 2.25, .9, 1.35, .8, 2.5, 1.2, 3 };
+    static List<string> Wanted(int step)
+    {
+        List<string> l = new List<string>(); if (step == 1) { if (Taught.Has("login.png")) l.Add("@login"); l.Add("login"); return l; }
+        if (step == 4) { l.Add("confirm"); return l; }
+        l.AddRange(Taught.Next()); l.Add(step == 2 ? "agree" : "confirm"); l.Add(step == 2 ? "confirm" : "agree"); if (step == 2) { if (Taught.Has("login.png")) l.Add("@login"); l.Add("login"); } return l;
+    }
     async Task LoginStep(Box b, IntPtr h)
     {
-        string who = Cfg.Names[b.Index]; if (minimized && !b.Detached || Native.IsIconic(h)) { b.StepEnd = DateTime.Now.AddSeconds(30); return; } // fenetre masquee : Windows n'en donne plus d'image
-        double k = Native.Stretch(h); int step = b.Step;
-        if (DateTime.Now > b.StepEnd) { Account a = Vault.Get(b.Acct); EndLogin(b, step == 1 ? "Écran de connexion non reconnu" : step == 2 ? "Connexion refusée ? Vérifie « " + (a == null ? "" : a.Name) + " »" : "Connexion non terminée : continue à la main"); return; }
-        Shot s = await Peek(h); if (s == null || exiting || h != b.Hwnd) return;
-        bool full = (DateTime.Now - b.Scan).TotalSeconds > 1; if (full) b.Scan = DateTime.Now; string name = null;
-        Sight v = await Task.Run(delegate { foreach (string n in Wanted[step]) { Sight r = Sight.Find(s, n, k, full); if (r != null) { name = n; return r; } } return null; });
-        if (exiting || h != b.Hwnd) return;
-        if (step == 4 && v == null) { if (++b.Gone >= 3) EndLogin(b, null); return; }
-        b.Gone = 0; if (v == null) return;
+        string who = Cfg.Names[b.Index]; if (minimized && !b.Detached || Native.IsIconic(h)) { b.StepEnd = DateTime.Now.AddSeconds(30); b.Known = DateTime.MaxValue; return; } // fenetre masquee : Windows n'en donne plus d'image
+        int step = b.Step; CheckDisplay(h);
+        Shot s = await Peek(h); if (exiting || h != b.Hwnd || b.Step != step) return;
+        bool full = (DateTime.Now - b.Scan).TotalSeconds > 1; if (full) b.Scan = DateTime.Now; double zoom = Cfg.Zoom, other = Zooms[b.Probe++ % Zooms.Length]; bool dark = true; Sight v = null;
+        if (s != null) { List<string> l = Wanted(step); v = await Task.Run(delegate
+        {
+            foreach (float q in s.G) if (q > 40) { dark = false; break; } if (dark) return null;
+            foreach (string n in l) { Sight r = Sight.Find(s, n, n[0] == '@' ? 1 : zoom, full); if (r != null) return r; }
+            if (full && step == 1 && Math.Abs(other - zoom) > .01) { Sight r = Sight.Find(s, "login", other, true); if (r != null) return r; } // affichage inhabituel : une autre taille a chaque passage
+            return null;
+        }); if (exiting || h != b.Hwnd || b.Step != step) return; }
+        if (b.Known == DateTime.MaxValue && !dark || v != null) b.Known = DateTime.Now; // derniere fois qu'un ecran a ete reconnu, ou premiere image du jeu
+        double lost = b.Known == DateTime.MaxValue ? 0 : (DateTime.Now - b.Known).TotalSeconds;
+        if (DateTime.Now > b.StepEnd)
+        {
+            Account a = Vault.Get(b.Acct); EndLogin(b, step == 1 ? "Écran de connexion non reconnu" : step == 2 ? "Connexion refusée ? Vérifie « " + (a == null ? "" : a.Name) + " »" : "Connexion non terminée : continue à la main"); return;
+        }
+        if (v == null)
+        {
+            if (step == 4) { if (++b.Gone >= 3) { Cfg.LoginOk = true; Cfg.Save(); EndLogin(b, null); } }
+            else if (step == 1) { if (lost > 45 && !b.Offered) { b.Offered = true; FarmLog(who + " : ecran de connexion inconnu" + (s == null ? ", pas d'image" : ", image " + s.W + "x" + s.H)); Offer(b, "Écran de connexion non reconnu", true); } }
+            else if (lost > (step == 2 ? 15 : 8)) { if (step == 3 && Taught.End) { Cfg.LoginOk = true; Cfg.Save(); EndLogin(b, null); return; } FarmLog(who + " : ecran inconnu apres " + b.Screen); if (step == 2 && Cfg.LoginOk) { Account a = Vault.Get(b.Acct); EndLogin(b, "Connexion refusée ? Vérifie « " + (a == null ? "" : a.Name) + " »"); return; } EndLogin(b, null); Offer(b, step == 2 ? "Mot de passe refusé, ou écran inconnu ?" : "Écran inconnu après le login", false); }
+            return;
+        }
+        b.Gone = 0; string name = v.Name;
         if (step == 1)
         {
-            FarmLog(who + " : ecran login en " + v.At + " x" + v.Scale + " score " + v.Score.ToString("0.00") + ", image " + s.W + "x" + s.H + ", echelle " + k);
+            FarmLog(who + " : ecran " + name + " en " + v.At + " x" + v.Scale.ToString("0.00") + " score " + v.Score.ToString("0.00") + ", image " + s.W + "x" + s.H + ", affichage " + Cfg.Display); if (name == "login") Learn(v.Scale); Toast.CloseFor(who);
             await Task.Delay(400); string bad = await TypeAccount(b, h, v); if (exiting || h != b.Hwnd) return; if (bad != null) { EndLogin(b, bad); return; }
-            Next(b, 2); return;
+            Next(b, 2); b.Screen = name; return;
         }
         // meme ecran qu'avant : la facon de valider n'a pas marche, on passe a la suivante apres un delai
-        if (name != b.Screen) { b.Screen = name; b.Way = 0; b.Clicked = DateTime.MinValue; if (name != "login") Next(b, name == "agree" ? 3 : 4); }
-        if ((DateTime.Now - b.Clicked).TotalSeconds < (name == "login" ? 6 : 2)) return;
-        if (name == "login" && (b.Way > 0 || Ink(s, v, 1) <= 3)) return; // jamais plus d'une relance, et seulement si le mot de passe est encore dans le champ
+        bool login = name == "login" || name == "@login"; if (name != b.Screen) { b.Screen = name; b.Way = 0; b.Clicked = DateTime.MinValue; if (!login) Next(b, name == "confirm" ? 4 : 3); }
+        if ((DateTime.Now - b.Clicked).TotalSeconds < (login ? 6 : 2)) return;
+        if (login && (b.Way > 0 || Ink(s, v, 1) <= 3)) return; // jamais plus d'une relance, et seulement si le mot de passe est encore dans le champ
         if (b.Way >= 5) { EndLogin(b, "Connexion non terminée : continue à la main"); return; }
-        if (name == "login") b.Way = 1; b.Clicked = DateTime.Now; double f = 1 / v.Scale; Point p = new Point((int)Math.Round(v.At.X * f), (int)Math.Round(v.At.Y * f));
-        FarmLog(who + " : ecran " + name + " en " + v.At + ", validation " + (b.Way + 1)); await Valid(h, b.Way++, p);
+        if (login) b.Way = 1; b.Clicked = DateTime.Now;
+        FarmLog(who + " : ecran " + name + " en " + v.At + ", validation " + (b.Way + 1)); await Valid(h, b.Way++, v.At);
+    }
+    void Offer(Box b, string what, bool first) { Toast.Show(Screen.FromControl(this), Cfg.Names[b.Index], what, false, "Montrer", delegate { Teach(b, first); }, null); }
+    // Le joueur montre une fois ou cliquer ; L2 Hub garde l'image des boutons.
+    async void Teach(Box b, bool first)
+    {
+        if (!b.Ready) return; Bitmap shot = await Snap(b.Hwnd); if (exiting) return; if (shot == null) { Say("Ouvre d'abord cette box en grand, puis réessaie."); return; }
+        string[] ask = first ? new string[] { "1 / 3 : clique au milieu du bouton qui valide la connexion (Log In).", "2 / 3 : clique au milieu du champ du login.", "3 / 3 : clique au milieu du champ du mot de passe." } : new string[] { "Clique au milieu du bouton qui valide cet écran." };
+        Rectangle wa = Screen.FromControl(this).WorkingArea; double z = Math.Min(1, Math.Min((wa.Width - Ui.S(120)) / (double)shot.Width, (wa.Height - Ui.S(260)) / (double)shot.Height)); int w = (int)(shot.Width * z / Ui.Scale), h = (int)(shot.Height * z / Ui.Scale), W = Math.Max(640, w + 48); List<Point> got = new List<Point>(); bool end = false;
+        using (GDialog f = new GDialog("Montrer l'écran", W, h + 116))
+        {
+            Label t = f.Text0(ask[0], 24, 12, W - 48, 26, Ui.Light); Canvas c = new Canvas(); f.Put(c, (W - w) / 2, 44, w, h); c.Cursor = Cursors.Cross;
+            c.Paint += delegate(object o, PaintEventArgs e) { e.Graphics.InterpolationMode = InterpolationMode.HighQualityBilinear; e.Graphics.DrawImage(shot, c.ClientRectangle); foreach (Point p in got) { float x = p.X * c.Width / (float)shot.Width, y = p.Y * c.Height / (float)shot.Height; using (Pen n = new Pen(FarmButton.Green, 2 * Ui.Scale)) e.Graphics.DrawEllipse(n, x - 9 * Ui.Scale, y - 9 * Ui.Scale, 18 * Ui.Scale, 18 * Ui.Scale); } };
+            c.MouseClick += delegate(object o, MouseEventArgs e) { got.Add(new Point(e.X * shot.Width / c.Width, e.Y * shot.Height / c.Height)); c.Invalidate(); if (got.Count >= ask.Length) f.DialogResult = DialogResult.OK; else t.Text = ask[got.Count]; };
+            GButton no = f.Btn("Annuler", false, W - 134, f.Full - 48, 110); no.DialogResult = DialogResult.Cancel; f.CancelButton = no; int bx = 24;
+            GButton re = f.Btn("Actualiser l'image", false, bx, f.Full - 48, 160); re.Click += async delegate { Bitmap n = await Snap(b.Hwnd); if (n == null || f.IsDisposed) return; if (n.Size != shot.Size) { n.Dispose(); return; } Bitmap old = shot; shot = n; old.Dispose(); got.Clear(); t.Text = ask[0]; c.Invalidate(); };
+            if (!first) { GButton ch = f.Btn("C'est déjà la sélection du personnage", false, bx + 170, f.Full - 48, 270); ch.Click += delegate { end = true; f.DialogResult = DialogResult.OK; }; }
+            bool ok = f.ShowDialog(this) == DialogResult.OK;
+            try
+            {
+                if (ok && end) { Directory.CreateDirectory(Taught.Dir); File.WriteAllText(Path.Combine(Taught.Dir, "fin.txt"), "1"); }
+                else if (ok && first) { Taught.Keep(shot, got[0], "login", 88, 20); Taught.Fields(shot, got[0], got[1], got[2]); b.Known = DateTime.MaxValue; b.StepEnd = DateTime.Now.AddMinutes(4); }
+                else if (ok) { int n = 1; while (n < 6 && Taught.Has("suite" + n + ".png")) n++; Taught.Keep(shot, got[0], "suite" + n, 72, 20); if (b.Ready) { b.Screen = ""; b.Known = DateTime.Now; Next(b, 3); } }
+            }
+            catch (Exception) { Say("Impossible d'enregistrer cet écran."); }
+        }
+        shot.Dispose();
     }
     void Next(Box b, int step) { b.Step = step; b.StepEnd = DateTime.Now.AddSeconds(30); if (step == 2) { b.Screen = "login"; b.Way = 0; b.Clicked = DateTime.Now; } b.Slot.Invalidate(); }
     // Facons de valider un ecran, essayees l'une apres l'autre.
@@ -215,11 +306,12 @@ partial class MainForm
         else if (way == 3) { Native.PostKey(h, 9); await Task.Delay(120); Native.PostKey(h, 0x0D); }
         else { Native.Post(h, 0x200, 0, p); await Task.Delay(60); Native.Post(h, 0x201, 1, p); Native.Post(h, 0x202, 0, p); Native.Post(h, 0x203, 1, p); Native.Post(h, 0x202, 0, p); }
     }
-    // Nombre de colonnes contenant du texte clair dans un champ (dy : 0 identifiant, 1 mot de passe). Le curseur clignotant n'en occupe qu'une ou deux.
+    // Nombre de colonnes contenant du texte dans un champ. Le seuil suit la luminosite du champ, qui depend du reglage gamma du jeu. Le curseur clignotant n'occupe qu'une ou deux colonnes.
     static int Ink(Shot s, Sight v, int field)
     {
-        int n = 0, y0 = v.At.Y + (int)((field == 0 ? -60 : -38) * v.Scale), y1 = v.At.Y + (int)((field == 0 ? -47 : -25) * v.Scale), x0 = v.At.X + (int)(4 * v.Scale), x1 = v.At.X + (int)(148 * v.Scale);
-        for (int x = Math.Max(0, x0); x < x1 && x < s.W; x++) for (int y = Math.Max(0, y0); y < y1 && y < s.H; y++) if (s.G[y * s.W + x] > 130) { n++; break; }
+        Rectangle r = Rectangle.Intersect(v.Field(field), new Rectangle(0, 0, s.W, s.H)); if (r.Width < 8 || r.Height < 4) return 0;
+        List<float> all = new List<float>(); for (int y = r.Y; y < r.Bottom; y++) for (int x = r.X; x < r.Right; x += 2) all.Add(s.G[y * s.W + x]); all.Sort(); float back = all[all.Count / 3], lim = back + Math.Max(45, (255 - back) * .3f);
+        int n = 0; for (int x = r.X; x < r.Right; x++) for (int y = r.Y; y < r.Bottom; y++) if (s.G[y * s.W + x] > lim) { n++; break; }
         return n;
     }
     // Lecture d'un champ une fois l'image stable. want : 1 on attend du texte, -1 on attend un champ vide, 0 peu importe. Un jeu qui charge peut mettre un moment a afficher.
