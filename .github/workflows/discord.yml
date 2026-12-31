@@ -1,0 +1,14 @@
+# Renvoie a la main l'annonce de la version actuelle : onglet Actions, "Annonce Discord", "Run workflow".
+name: Annonce Discord
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  annonce:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+        run: python3 .github/discord.py "$(tr -d '\r\n ' < version.txt)"

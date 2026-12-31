@@ -37,3 +37,10 @@ jobs:
         if: steps.v.outputs.new == 'true'
         shell: bash
         run: gh release create "v${{ steps.v.outputs.version }}" dist/L2Hub-Setup.exe --title "L2 Hub ${{ steps.v.outputs.version }}" --notes-file nouveautes.txt --target "$GITHUB_SHA"
+      - name: Annonce Discord
+        if: steps.v.outputs.new == 'true'
+        continue-on-error: true
+        shell: bash
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+        run: python .github/discord.py "${{ steps.v.outputs.version }}"
