@@ -2,4 +2,3 @@
 - Tes comptes sont enregistrés sur ton PC, chiffrés par Windows. Chaque box retient le dernier compte utilisé, et « Tout lancer » les reprend.
 - L2 Hub s'adapte maintenant à l'affichage de ton PC, y compris si Windows agrandit les textes et les fenêtres, pour la connexion automatique comme pour l'auto-farm.
 - Si ton écran de connexion n'est pas reconnu, L2 Hub te propose de lui montrer les boutons. Il s'en souvient ensuite.
-- Chaque mise à jour est désormais annoncée automatiquement sur le Discord du clan, dans le salon L2 Hub.
