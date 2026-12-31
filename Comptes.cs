@@ -1,5 +1,5 @@
 // Comptes du jeu : liste chiffree par Windows (DPAPI, liee a la session de l'utilisateur) et connexion automatique au lancement d'une box.
-// L2 Hub reconnait a l'image les ecrans de connexion et n'ecrit que dans la box concernee, une seule fois par lancement.
+// L2 Hub reconnait a l'image les ecrans de connexion et n'ecrit que dans la fenetre de la box concernee, une seule fois par lancement.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -159,13 +159,10 @@ partial class MainForm
     }
 
     // ---------- Connexion ----------
-    bool logging, looking; int turn; // logging : L2 Hub est en train d'ecrire ou de cliquer ; looking : lecture d'un ecran en cours
-    bool Acting { get { return farming || logging; } }
-    static bool Waits(Box b) { return b.Step > 0 && b.Ready; }
     public string AccountTag(Box b) { Account a = b.Proc == null ? null : Vault.Get(b.Acct); if (a == null) return ""; return b.Step > 0 ? "   connexion…" : string.Equals(a.Name, Cfg.Names[b.Index], StringComparison.OrdinalIgnoreCase) ? "" : "   " + a.Name; }
     void BeginLogin(Box b)
     {
-        b.Acct = ""; b.Step = b.Tries = 0; Account a = Vault.Get(Cfg.Acct[b.Index]); if (a == null) return;
+        b.Acct = ""; b.Step = 0; Account a = Vault.Get(Cfg.Acct[b.Index]); if (a == null) return;
         foreach (Box x in boxes) if (x != b && x.Proc != null && x.Acct == a.Id) { Toast.Show(Screen.FromControl(this), Cfg.Names[b.Index], "Compte « " + a.Name + " » déjà en jeu", false, null, null, null); return; }
         b.Acct = a.Id; b.Step = 1; b.StepEnd = DateTime.Now.AddMinutes(4);
     }
@@ -173,75 +170,50 @@ partial class MainForm
     {
         b.Step = 0; b.Slot.Invalidate(); FarmLog(Cfg.Names[b.Index] + " : connexion, " + (why ?? "termine")); if (why != null) Toast.Show(Screen.FromControl(this), Cfg.Names[b.Index], why, true, null, null, delegate { if (b.Ready) SwitchTo(b); });
     }
-    async void LoginTick()
+    // Chaque box a sa propre connexion, en parallele des autres. Tout passe par des messages envoyes a sa fenetre, meme cachee :
+    // la souris, le clavier et la fenetre active du joueur ne sont jamais touches.
+    void LoginTick() { foreach (Box b in boxes) if (b.Step > 0 && b.Ready && !b.Looking) LoginRun(b); }
+    async void LoginRun(Box b)
     {
-        if (looking || exiting) return;
-        if (Acting || minimized || moving || !Enabled) { foreach (Box b in boxes) if (b.Step > 0 && b.StepEnd < DateTime.Now.AddSeconds(20)) b.StepEnd = DateTime.Now.AddSeconds(20); return; }
-        Box w = null; for (int i = 0; i < N && w == null; i++) { turn = (turn + 1) % N; if (Waits(boxes[turn])) w = boxes[turn]; } if (w == null) return;
-        looking = true;
-        try { await LoginStep(w); } catch (Exception x) { FarmLog(x.ToString()); }
-        looking = false;
+        b.Looking = true; IntPtr h = b.Hwnd;
+        try { while (!exiting && b.Step > 0 && b.Ready && h == b.Hwnd) { await LoginStep(b, h); await Task.Delay(300); } } catch (Exception x) { FarmLog(x.ToString()); }
+        b.Looking = false;
     }
-    async Task LoginStep(Box b)
+    static readonly string[][] Wanted = { null, new string[] { "login" }, new string[] { "agree", "confirm", "login" }, new string[] { "confirm", "agree" }, new string[] { "confirm" } };
+    async Task LoginStep(Box b, IntPtr h)
     {
-        IntPtr h = b.Hwnd; if (Native.IsIconic(h)) return; double k = Native.Stretch(h); int step = b.Step;
-        if (DateTime.Now > b.StepEnd) { Account a = Vault.Get(b.Acct); EndLogin(b, step == 1 ? "Écran de connexion non reconnu" : "Connexion refusée ? Vérifie « " + (a == null ? "" : a.Name) + " »"); return; }
-        Shot s = await Peek(h); if (s == null || exiting || h != b.Hwnd || b.Step != step) return;
-        bool full = (DateTime.Now - b.Scan).TotalSeconds > 1.2; if (full) b.Scan = DateTime.Now; string name = null;
-        Sight v = await Task.Run(delegate
-        {
-            foreach (string n in step == 1 ? new string[] { "login" } : step == 2 ? new string[] { "agree", "confirm" } : step == 3 ? new string[] { "confirm", "agree" } : new string[] { "confirm" }) { Sight r = Sight.Find(s, n, k, full); if (r != null) { name = n; return r; } }
-            return null;
-        });
-        if (exiting || h != b.Hwnd || b.Step != step || Acting || minimized || moving || !Enabled) return;
-        if (step == 4 && v == null) { if (++b.Gone >= 2) EndLogin(b, null); return; }
+        string who = Cfg.Names[b.Index]; if (minimized && !b.Detached || Native.IsIconic(h)) { b.StepEnd = DateTime.Now.AddSeconds(30); return; } // fenetre masquee : Windows n'en donne plus d'image
+        double k = Native.Stretch(h); int step = b.Step;
+        if (DateTime.Now > b.StepEnd) { Account a = Vault.Get(b.Acct); EndLogin(b, step == 1 ? "Écran de connexion non reconnu" : step == 2 ? "Connexion refusée ? Vérifie « " + (a == null ? "" : a.Name) + " »" : "Connexion non terminée : continue à la main"); return; }
+        Shot s = await Peek(h); if (s == null || exiting || h != b.Hwnd) return;
+        bool full = (DateTime.Now - b.Scan).TotalSeconds > 1; if (full) b.Scan = DateTime.Now; string name = null;
+        Sight v = await Task.Run(delegate { foreach (string n in Wanted[step]) { Sight r = Sight.Find(s, n, k, full); if (r != null) { name = n; return r; } } return null; });
+        if (exiting || h != b.Hwnd) return;
+        if (step == 4 && v == null) { if (++b.Gone >= 3) EndLogin(b, null); return; }
         b.Gone = 0; if (v == null) return;
-        bool again = step == 3 && name == "agree" || step == 4; if (again && (DateTime.Now - b.Clicked).TotalSeconds < 3) return; // laisser au jeu le temps de reagir
-        if (again && ++b.Tries > 3) { EndLogin(b, "Connexion non terminée : continue à la main"); return; }
-        if (Native.IdleMs() < 500 && b.Held++ < 10) return; b.Held = 0; // le joueur est en train de taper ou de cliquer : on patiente, 4 s au plus
-        FarmLog(Cfg.Names[b.Index] + " : ecran " + name + " en " + v.At + " x" + v.Scale + " score " + v.Score.ToString("0.00") + ", image " + s.W + "x" + s.H + ", echelle " + k);
-        string bad = await Behind(b, delegate(Veil veil) { return name == "login" ? TypeAccount(b, v, k, veil) : Press(b, v.At, k / v.Scale, veil); }); if (exiting || h != b.Hwnd) return;
-        b.Clicked = DateTime.Now;
-        if (bad != null) { FarmLog("  " + bad); if (name == "login" && (b.Typed || ++b.Tries > 3)) EndLogin(b, bad); return; } // rien n'a ete tape : on retentera
-        if (step == 1) b.Tries = 0; b.Step = name == "login" ? 2 : name == "agree" ? 3 : 4; b.StepEnd = DateTime.Now.AddSeconds(30); b.Slot.Invalidate();
+        if (step == 1)
+        {
+            FarmLog(who + " : ecran login en " + v.At + " x" + v.Scale + " score " + v.Score.ToString("0.00") + ", image " + s.W + "x" + s.H + ", echelle " + k);
+            await Task.Delay(400); string bad = await TypeAccount(b, h, v); if (exiting || h != b.Hwnd) return; if (bad != null) { EndLogin(b, bad); return; }
+            Next(b, 2); return;
+        }
+        // meme ecran qu'avant : la facon de valider n'a pas marche, on passe a la suivante apres un delai
+        if (name != b.Screen) { b.Screen = name; b.Way = 0; b.Clicked = DateTime.MinValue; if (name != "login") Next(b, name == "agree" ? 3 : 4); }
+        if ((DateTime.Now - b.Clicked).TotalSeconds < (name == "login" ? 6 : 2)) return;
+        if (name == "login" && (b.Way > 0 || Ink(s, v, 1) <= 3)) return; // jamais plus d'une relance, et seulement si le mot de passe est encore dans le champ
+        if (b.Way >= 5) { EndLogin(b, "Connexion non terminée : continue à la main"); return; }
+        if (name == "login") b.Way = 1; b.Clicked = DateTime.Now; double f = 1 / v.Scale; Point p = new Point((int)Math.Round(v.At.X * f), (int)Math.Round(v.At.Y * f));
+        FarmLog(who + " : ecran " + name + " en " + v.At + ", validation " + (b.Way + 1)); await Valid(h, b.Way++, p);
     }
-    // Fige l'image de l'ecran, bloque clavier et souris du joueur, fait agir work sur la box dessous, puis remet tout en place.
-    async Task<string> Behind(Box b, Func<Veil, Task<string>> work)
+    void Next(Box b, int step) { b.Step = step; b.StepEnd = DateTime.Now.AddSeconds(30); if (step == 2) { b.Screen = "login"; b.Way = 0; b.Clicked = DateTime.Now; } b.Slot.Invalidate(); }
+    // Facons de valider un ecran, essayees l'une apres l'autre.
+    async Task Valid(IntPtr h, int way, Point p)
     {
-        logging = true; bool wasGrid = grid; Box was = Active; IntPtr front = Native.GetForegroundWindow(); Point mouse = Cursor.Position; Veil veil = null; string r = "Connexion interrompue";
-        try
-        {
-            Rectangle z = Bounds; if (WindowState == FormWindowState.Maximized) z.Intersect(Screen.FromControl(this).Bounds); if (!b.Detached) z = Rectangle.Union(z, new Rectangle(area.PointToScreen(Point.Empty), b.Play));
-            z.Intersect(SystemInformation.VirtualScreen); veil = new Veil(z); veil.Show(); veil.Update(); await Task.Delay(30);
-            Native.BlockInput(true); r = await work(veil);
-        }
-        catch (Exception x) { FarmLog(x.ToString()); }
-        finally { Native.Mouse(Native.Move, mouse); Native.BlockInput(false); }
-        if (!exiting)
-        {
-            if (!minimized)
-            {
-                LayoutBoxes(); if (!wasGrid && was != null && was.Ready) { FixZ(true); Native.SetForegroundWindow(front == Handle || !Native.IsWindow(front) ? was.Hwnd : front); } else { Native.SetForegroundWindow(front == Handle || front == b.Hwnd || !Native.IsWindow(front) ? Handle : front); FixZ(false); }
-                await Task.Delay(140); if (!exiting && wasGrid) FixZ(false);
-            }
-        }
-        if (veil != null) { veil.Close(); veil.Dispose(); } logging = false; return r;
-    }
-    // Clic reel sur un point de l'image de la box. Rend null si tout va bien, sinon la raison.
-    async Task<string> Press(Box b, Point img, double f, Veil veil)
-    {
-        IntPtr h = b.Hwnd; uint keep = Native.NOMOVE | Native.NOSIZE; bool fresh = Native.GetForegroundWindow() != h, there = false; Point p = Point.Empty;
-        if (fresh) { if (!b.Detached) { Point want = area.PointToScreen(Point.Empty); if (ClientOf(b).Location != want) Native.Pos(h, IntPtr.Zero, new Rectangle(want, Size.Empty), Native.NOZORDER | Native.NOSIZE); } Native.SetForegroundWindow(h); }
-        for (int i = 0; i < 20 && !there; i++)
-        {
-            if (fresh || i > 0) await Task.Delay(50); if (exiting || h != b.Hwnd || !b.Ready) return "Connexion interrompue";
-            Rectangle c = ClientOf(b); p = new Point(c.X + (int)Math.Round(img.X * f), c.Y + (int)Math.Round(img.Y * f)); there = Mine(b, p) && Native.GetForegroundWindow() == h;
-            if (!there && i % 4 == 3) { Native.Pos(h, veil.Handle, Rectangle.Empty, keep); Native.Pos(h, new IntPtr(-2), Rectangle.Empty, keep); Native.SetForegroundWindow(h); }
-        }
-        if (!there) return "La box n'a pas pu passer devant"; veil.Raise(); if (fresh) await Task.Delay(120); there = false;
-        for (int i = 0; i < 10 && !there; i++) { Native.Mouse(Native.Move, p); await Task.Delay(50); if (exiting || !b.Ready) return "Connexion interrompue"; there = Mine(b, p) && Math.Abs(Cursor.Position.X - p.X) + Math.Abs(Cursor.Position.Y - p.Y) <= 6; }
-        if (!there) return "Souris indisponible"; bool sw = SystemInformation.MouseButtonsSwapped;
-        Native.Mouse(sw ? 8 : 2, p); await Task.Delay(60); Native.Mouse(sw ? 16 : 4, p); await Task.Delay(90); return null;
+        if (way == 0) Native.PostKey(h, 0x0D);
+        else if (way == 1) { Native.Post(h, 0x200, 0, p); await Task.Delay(60); Native.Post(h, 0x201, 1, p); await Task.Delay(80); Native.Post(h, 0x202, 0, p); }
+        else if (way == 2) Native.PostKey(h, 0x20);
+        else if (way == 3) { Native.PostKey(h, 9); await Task.Delay(120); Native.PostKey(h, 0x0D); }
+        else { Native.Post(h, 0x200, 0, p); await Task.Delay(60); Native.Post(h, 0x201, 1, p); Native.Post(h, 0x202, 0, p); Native.Post(h, 0x203, 1, p); Native.Post(h, 0x202, 0, p); }
     }
     // Nombre de colonnes contenant du texte clair dans un champ (dy : 0 identifiant, 1 mot de passe). Le curseur clignotant n'en occupe qu'une ou deux.
     static int Ink(Shot s, Sight v, int field)
@@ -261,23 +233,28 @@ partial class MainForm
         }
         return n;
     }
-    async Task<bool> Erase(Box b) { Native.Key(b.Hwnd, 0x23); await Task.Delay(20); for (int i = 0; i < 40; i++) { if (Native.GetForegroundWindow() != b.Hwnd) return false; Native.Key(b.Hwnd, 8); if (i % 4 == 3) await Task.Delay(16); } return true; }
-    // Chaque caractere n'est envoye que si la box est toujours devant : le mot de passe ne peut pas partir ailleurs.
-    async Task<bool> Write(Box b, string t, bool keys) { foreach (char c in t) { if (exiting || Native.GetForegroundWindow() != b.Hwnd) return false; if (keys) Native.TypeKey(b.Hwnd, c); else Native.TypeChar(c); await Task.Delay(22); } return true; }
-    async Task<string> TypeAccount(Box b, Sight v, double k, Veil veil)
+    async Task Erase(IntPtr h) { Native.PostKey(h, 0x23); for (int i = 0; i < 40; i++) { Native.PostKey(h, 8); if (i % 4 == 3) await Task.Delay(16); } }
+    async Task Write(IntPtr h, string t, int way) { foreach (char c in t) { if (way == 0) Native.PostChar(h, c); else Native.SendChar(h, c); await Task.Delay(25); } }
+    async Task<string> TypeAccount(Box b, IntPtr h, Sight v)
     {
-        b.Typed = false; Account a = Vault.Get(b.Acct); string[] who = a == null ? null : a.Open(); if (who == null) { b.Typed = true; return "Compte illisible : saisis-le à nouveau"; }
-        double f = k / v.Scale; Point id = new Point(v.At.X + (int)(76 * v.Scale), v.At.Y - (int)(54 * v.Scale)), pw = new Point(id.X, v.At.Y - (int)(32 * v.Scale)); string r; bool keys = false; int ink = 0;
-        r = await Press(b, id, f, veil); if (r != null) return r;
-        for (int t = 0; t < 2; t++)
-        {   // deux facons de taper : caracteres directs, puis touches du clavier si le jeu ignore les premiers
-            if (await InkOf(b, v, 0, 0) > 3) { if (!await Erase(b)) return "Connexion interrompue"; if (await InkOf(b, v, 0, -1) > 3) { b.Typed = true; return "Identifiant déjà rempli : connecte-toi à la main"; } }
-            keys = t == 1; if (!await Write(b, who[0], keys)) return "Connexion interrompue"; ink = await InkOf(b, v, 0, 1); FarmLog("  identifiant, facon " + (t + 1) + " : " + (ink > 3 ? "ecrit" : "pas de texte")); if (ink > 3) break;
+        Account a = Vault.Get(b.Acct); string[] who = a == null ? null : a.Open(); if (who == null) return "Compte illisible : saisis-le à nouveau";
+        const string Lost = "Connexion interrompue", No = "Saisie refusée : connecte-toi à la main"; int ink = 0;
+        // un login deja affiche est efface, que le curseur soit dans ce champ ou dans l'autre
+        for (int t = 0; t < 3 && await InkOf(b, v, 0, 0) > 3; t++) { if (t > 0) Native.PostKey(h, 9); await Erase(h); await InkOf(b, v, 0, -1); }
+        for (int t = 0; t < 4; t++)
+        {
+            await Write(h, who[0], t / 2); ink = await InkOf(b, v, 0, 1); if (h != b.Hwnd) return Lost; if (ink > 3) { FarmLog("  login ecrit, facon " + (t / 2 + 1)); break; }
+            if (await InkOf(b, v, 1, 0) > 3) { FarmLog("  curseur dans l'autre champ"); await Erase(h); Native.PostKey(h, 9); await Task.Delay(150); } else { FarmLog("  login : pas de texte, facon " + (t / 2 + 1)); t |= 1; }
         }
-        b.Typed = true; if (ink <= 3) return "Saisie refusée : connecte-toi à la main";
-        r = await Press(b, pw, f, veil); if (r != null) return r; if (await InkOf(b, v, 1, 0) > 3) { if (!await Erase(b)) return "Connexion interrompue"; await InkOf(b, v, 1, -1); } ink = await InkOf(b, v, 0, 1);
-        if (!await Write(b, who[1], keys)) return "Connexion interrompue"; int secret = await InkOf(b, v, 1, 1), now = await InkOf(b, v, 0, 1);
-        if (secret <= 3 || Math.Abs(now - ink) > 2) { FarmLog("  mot de passe : champ " + secret + ", identifiant " + ink + " -> " + now); if (Math.Abs(now - ink) > 2) await Erase(b); return "Mot de passe non saisi : connecte-toi à la main"; }
-        FarmLog("  mot de passe : ecrit"); return await Press(b, v.At, f, veil);
+        if (ink <= 3) return No;
+        Native.PostKey(h, 9); await Task.Delay(200); if (await InkOf(b, v, 1, 0) > 3) { await Erase(h); await InkOf(b, v, 1, -1); }
+        ink = await InkOf(b, v, 0, 1); int way = 0; for (int i = 0; i < 2; i++)
+        {   // le premier caractere sert de controle : le reste n'est ecrit que s'il est arrive dans le champ masque
+            await Write(h, who[1].Substring(0, 1), i); int now = await InkOf(b, v, 0, 1), dot = await InkOf(b, v, 1, 0); if (h != b.Hwnd) return Lost;
+            if (Math.Abs(now - ink) > 2) { Native.PostKey(h, 8); FarmLog("  mot de passe : le curseur n'a pas change de champ"); return No; } if (dot > 2) { way = i; break; }
+            if (i == 1) { FarmLog("  mot de passe : pas de texte"); return No; }
+        }
+        await Write(h, who[1].Substring(1), way); if (await InkOf(b, v, 1, who[1].Length > 1 ? 1 : 0) <= 2 || h != b.Hwnd) return No;
+        FarmLog("  mot de passe ecrit, validation"); Native.PostKey(h, 0x0D); return null;
     }
 }

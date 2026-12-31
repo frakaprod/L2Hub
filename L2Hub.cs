@@ -54,8 +54,8 @@ static class Native
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint c);
-    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
-    [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint ms, out IntPtr r);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint ms, out IntPtr r);
     [DllImport("user32.dll")] public static extern IntPtr SetWinEventHook(uint a, uint b, IntPtr m, WinEventProc p, uint pid, uint th, uint f);
     [DllImport("user32.dll")] public static extern bool UnhookWinEvent(IntPtr h);
     [StructLayout(LayoutKind.Sequential)] struct INPUT { public int type, dx, dy, data, flags, time; public IntPtr extra; }
@@ -74,27 +74,12 @@ static class Native
         else { INPUT i = new INPUT(); i.dx = x; i.dy = y; i.flags = flags; Send32(1, new INPUT[] { i }, Marshal.SizeOf(typeof(INPUT))); }
     }
     public const int Move = 0xC001;
-    [DllImport("user32.dll")] public static extern bool BlockInput(bool on);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern short VkKeyScanEx(char c, IntPtr layout);
-    [DllImport("user32.dll")] static extern uint MapVirtualKeyEx(uint code, uint type, IntPtr layout);
-    [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint thread);
-    static void Raw(int vk, int scan, int flags)
-    {
-        int k = vk | scan << 16; // meme disposition memoire que KEYBDINPUT
-        if (IntPtr.Size == 8) { INPUT64 i = new INPUT64(); i.type = 1; i.dx = k; i.dy = flags; Send64(1, new INPUT64[] { i }, Marshal.SizeOf(typeof(INPUT64))); }
-        else { INPUT i = new INPUT(); i.type = 1; i.dx = k; i.dy = flags; Send32(1, new INPUT[] { i }, Marshal.SizeOf(typeof(INPUT))); }
-    }
-    static IntPtr LayoutOf(IntPtr h) { uint p; return GetKeyboardLayout(GetWindowThreadProcessId(h, out p)); }
-    public static void TypeChar(char c) { Raw(0, c, 4); Raw(0, c, 6); } // caractere direct, independant de la disposition du clavier
-    public static void Key(IntPtr h, int vk) { int s = (int)MapVirtualKeyEx((uint)vk, 0, LayoutOf(h)), e = vk == 0x23 ? 1 : 0; Raw(vk, s, e); Raw(vk, s, e | 2); }
-    public static void TypeKey(IntPtr h, char c)
-    {
-        IntPtr l = LayoutOf(h); short q = VkKeyScanEx(c, l); if (q == -1) { TypeChar(c); return; }
-        bool caps = Control.IsKeyLocked(Keys.CapsLock); if (caps) Key(h, 0x14); int[] mods = { 0x10, 0x11, 0x12 };
-        for (int i = 0; i < 3; i++) if ((q >> 8 & 1 << i) != 0) Raw(mods[i], (int)MapVirtualKeyEx((uint)mods[i], 0, l), 0);
-        Key(h, q & 0xFF); for (int i = 2; i >= 0; i--) if ((q >> 8 & 1 << i) != 0) Raw(mods[i], (int)MapVirtualKeyEx((uint)mods[i], 0, l), 2);
-        if (caps) Key(h, 0x14);
-    }
+    [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
+    // Messages envoyes a une fenetre precise, sans toucher au clavier ni a la souris du joueur.
+    public static void PostKey(IntPtr h, int vk) { int l = 1 | (int)MapVirtualKey((uint)vk, 0) << 16; if (vk == 0x23) l |= 1 << 24; PostMessage(h, 0x100, new IntPtr(vk), new IntPtr(l)); PostMessage(h, 0x101, new IntPtr(vk), new IntPtr(unchecked((int)0xC0000000) | l)); }
+    public static void PostChar(IntPtr h, char c) { PostMessage(h, 0x102, new IntPtr(c), new IntPtr(1)); }
+    public static void SendChar(IntPtr h, char c) { IntPtr r; SendMessageTimeout(h, 0x102, new IntPtr(c), new IntPtr(1), 2, 200, out r); }
+    public static void Post(IntPtr h, uint m, int w, Point p) { PostMessage(h, m, new IntPtr(w), new IntPtr(p.Y << 16 | p.X & 0xFFFF)); }
     [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint f);
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
     // Image d'une fenetre cachee derriere une autre (Windows 8.1 et plus). null si Windows ne la donne pas.
@@ -300,7 +285,7 @@ class Box
     public string Alert; public DateTime AlertAt, Touched, Alive, ConnSince, LastConn, HungSince; public bool Hung, Restart, Extra, Crashed, Adopted, Asked; // Asked : fermeture demandee dans L2 Hub, memorisee jusqu'a la fin du processus // Extra : box ponctuelle, sa case disparait a la fermeture
     public bool Detached, Full; public Rectangle Spot; public int Style; // sortie de L2 Hub : vraie fenetre, ailleurs a l'ecran
     public Size Play; // taille du jeu
-    public string Acct = ""; public int Step, Tries, Gone, Held; public bool Typed; public DateTime StepEnd, Scan, Clicked; // connexion automatique : 1 attend l'ecran de connexion, 2 identifiants envoyes, 3 conditions acceptees, 4 serveur choisi
+    public string Acct = ""; public int Step, Gone, Way; public bool Looking; public string Screen = ""; public DateTime StepEnd, Scan, Clicked; // connexion automatique : 1 attend l'ecran de connexion, 2 identifiants envoyes, 3 conditions acceptees, 4 serveur choisi
     public FarmHit Hit, Back; public int Look; public bool Farming, NoFarm; // auto-farm : place du bouton dans la fenetre, en marche, bouton introuvable au dernier essai
     public DateTime RelaunchAt = DateTime.MaxValue; public readonly List<DateTime> Crashes = new List<DateTime>();
     public bool Ready { get { return Hwnd != IntPtr.Zero && Native.IsWindow(Hwnd); } }
@@ -676,12 +661,12 @@ partial class MainForm : Form
         foreach (Box b in boxes) if (b.Alert != null) bad = Cfg.Names[b.Index] + " : " + b.Alert.ToLower();
         List<int> st = new List<int>(); foreach (Box b in boxes) if (InUse(b)) st.Add(b.Alert != null ? 3 : b.Ready ? 2 : Busy(b) ? 1 : 0);
         bar.SetState(st.ToArray(), bad.Length > 0 ? bad : n == 0 && queue.Count == 0 ? "" : n + " / " + st.Count + " en jeu" + (queue.Count > 0 ? ", " + queue.Count + " en attente" : ""));
-        if (!moving && !minimized && !Acting) { CheckRoom(); LayoutBoxes(); }
+        if (!moving && !minimized && !farming) { CheckRoom(); LayoutBoxes(); }
         if (pending != null && ready && Enabled && grid && !minimized) { Updater u = pending; pending = null; BeginInvoke((MethodInvoker)delegate { ShowUpdate(u); }); }
         IntPtr fg = Native.GetForegroundWindow();
         Box fb = ByHwnd(fg);
-        if (!Acting && grid && fb != null && !fb.Detached && !Settled(fb)) Native.SetForegroundWindow(Handle); // un client qui charge ne vole pas la main
-        if (Enabled && !minimized && !Acting && (fb != null && !fb.Detached || fg == Handle)) FixZ(false);
+        if (!farming && grid && fb != null && !fb.Detached && !Settled(fb)) Native.SetForegroundWindow(Handle); // un client qui charge ne vole pas la main
+        if (Enabled && !minimized && !farming && (fb != null && !fb.Detached || fg == Handle)) FixZ(false);
         foreach (Box b in boxes) if (b.Detached && b.Ready && !Native.IsIconic(b.Hwnd)) { Native.RECT q; if (Native.GetWindowRect(b.Hwnd, out q)) b.Spot = Rectangle.FromLTRB(q.L, q.T, q.R, q.B); }
     }
     // ---------- Alertes ----------
@@ -995,11 +980,11 @@ partial class MainForm : Form
     {
         if (exiting) return;
         Box b = ByHwnd(h);
-        if (b == null || b.Detached || minimized || Acting) return;
+        if (b == null || b.Detached || minimized || farming) return;
         if (grid || b != Active) { if (Settled(b)) SwitchTo(b); else FixZ(false); }
         else FixZ(false);
     }
-    protected override void OnActivated(EventArgs e) { base.OnActivated(e); if (minimized || exiting || Acting || boxes[N - 1] == null) return;
+    protected override void OnActivated(EventArgs e) { base.OnActivated(e); if (minimized || exiting || farming || boxes[N - 1] == null) return;
         FixZ(true);
     }
     protected override void OnMove(EventArgs e) { base.OnMove(e); if (area != null && Size == sizeAtMove) LayoutBoxes(); }

@@ -214,7 +214,7 @@ partial class MainForm
     {
         if (!Cfg.Farm) return;
         // le joueur a pu cliquer lui-meme sur le bouton du jeu : on relit l'etat de la box qu'il a sous les yeux
-        if (!Acting && ++farmBeat % 3 == 0)
+        if (!farming && ++farmBeat % 3 == 0)
             foreach (Box b in boxes) if (b.Ready && b.Hit != null && Native.GetForegroundWindow() == b.Hwnd && (b == Active && !grid || b.Detached))
             {
                 Rectangle c = ClientOf(b); int d = (int)(58 * b.Hit.Scale); Point p = new Point(c.X + b.Hit.At.X, c.Y + b.Hit.At.Y); if (!c.Contains(p) || !Mine(b, p)) continue;
@@ -233,7 +233,7 @@ partial class MainForm
     static bool FarmWillStop(List<Box> l) { int on = 0; foreach (Box b in l) if (b.Farming) on++; else if (!b.NoFarm) return false; return on > 0; }
     void FarmClick()
     {
-        if (farming) { farmStop = true; return; } if (logging) return;
+        if (farming) { farmStop = true; return; }
         List<Box> l = FarmList();
         if (l.Count == 0) { Say("Aucune box cochée n'est en jeu. Lance tes box, ou choisis-les avec la petite roue."); return; }
         FarmRun(l, !FarmWillStop(l));
@@ -390,8 +390,6 @@ class Veil : Form
         AutoScaleMode = AutoScaleMode.None; FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; DoubleBuffered = true; Bounds = r;
     }
     protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Native.SetLayeredWindowAttributes(Handle, 0, 255, 2); }
-    // Repasse au-dessus de tout, y compris de la box qui vient de recevoir la main.
-    public void Raise() { Native.Pos(Handle, new IntPtr(-1), Rectangle.Empty, Native.NOMOVE | Native.NOSIZE); }
     protected override void OnPaintBackground(PaintEventArgs e) { }
     protected override void OnPaint(PaintEventArgs e) { e.Graphics.DrawImageUnscaled(shot, 0, 0); }
     protected override void Dispose(bool d) { base.Dispose(d); if (d) shot.Dispose(); }
