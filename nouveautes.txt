@@ -1,5 +1,5 @@
-- Nouveau : l'auto-farm sur toutes tes box en un clic. Le bouton rond aux épées croisées le démarre, un deuxième clic l'arrête partout.
-- La petite roue à côté permet de cocher les box concernées. Ton choix est mémorisé.
-- Tu restes sur la grille pendant ce temps. Compte environ 1 seconde par box, sans toucher à la souris.
-- Une box déjà en auto-farm n'est pas touchée, et un repère vert sur sa case montre qu'elle tourne.
-- Le bouton d'auto-farm du jeu doit être visible dans chaque box. Fonctionne avec les serveurs qui ont ce bouton ; sinon, tu peux masquer celui de L2 Hub dans les Réglages.
+- Nouveau : connexion automatique. Clique sur une box éteinte, choisis ton compte, et L2 Hub se connecte jusqu'à la sélection du personnage.
+- Pour ajouter un compte, choisis « Nouveau compte… » dans ce menu. Pour le modifier ou le supprimer : Réglages, puis « Comptes et connexion automatique… ».
+- Tout se fait en arrière-plan : ta souris et ton clavier restent libres, et plusieurs box peuvent se connecter en même temps.
+- Chaque box retient son dernier compte. « Tout lancer » et la relance après un plantage le reprennent.
+- Les logins et mots de passe restent sur ton PC, chiffrés par Windows et liés à ta session. Ils ne sont envoyés à personne d'autre que le jeu.
