@@ -295,8 +295,8 @@ partial class MainForm
         FarmLog("fin"); FarmShow(); Cfg.Save(); List<string> names = new List<string>(); foreach (Box b in bad) names.Add(Cfg.Names[b.Index]);
         if (bad.Count > 0) Toast.Show(Screen.FromControl(this), "Auto-farm", (bad.Count == 1 ? "Sans réponse : " : bad.Count + " box sans réponse : ") + string.Join(", ", names.ToArray()), false, null, null, null);
     }
-    // Version d'essai seulement : trace lisible a cote du programme.
-    static void FarmLog(string t) { if (BuildInfo.Version != "1.7.9") return; try { File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "autofarm-essai.txt"), DateTime.Now.ToString("HH:mm:ss.fff ") + t + "\r\n"); } catch (Exception) { } }
+    // Depannage : trace ecrite seulement si un fichier autofarm.txt existe deja a cote du programme.
+    static void FarmLog(string t) { string f = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "autofarm.txt"); if (!File.Exists(f)) return; try { File.AppendAllText(f, DateTime.Now.ToString("HH:mm:ss.fff ") + t + "\r\n"); } catch (Exception) { } }
     double backScale; // echelle du bouton dans les images d'arriere-plan, une fois trouvee : recherche bien plus courte
     static Task<Shot> Peek(IntPtr h) { return Task.Run(delegate { using (Bitmap b = Native.Picture(h)) return b == null ? null : Shot.From(b); }); }
     // Etat de l'auto-farm lu sans afficher la box. null : illisible. Box.Look = 1 si l'image est bonne mais sans bouton.
