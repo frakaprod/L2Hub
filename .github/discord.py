@@ -13,6 +13,9 @@ body = {
         "description": notes[:3500] + f"\n\n**Déjà installé ?** Ouvre L2 Hub, la mise à jour te sera proposée.\n**Première fois ?** [Télécharger l'installateur](https://github.com/{repo}/releases/download/v{version}/L2Hub-Setup.exe)",
     }],
 }
+note = os.environ.get("MESSAGE", "").strip()  # message libre, envoye a la main depuis l'onglet Actions
+if note:
+    body["embeds"] = [{"title": "L2 Hub", "url": f"https://github.com/{repo}", "color": 0xD4A856, "description": note[:3900]}]
 req = urllib.request.Request(hook, json.dumps(body).encode(), {"Content-Type": "application/json", "User-Agent": "L2Hub-release (https://github.com/%s, 1.0)" % repo})
 try:
     with urllib.request.urlopen(req, timeout=20) as r: print("Annonce envoyee,", r.status)
