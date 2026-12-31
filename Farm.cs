@@ -1,5 +1,5 @@
 // Auto-farm : reconnait le bouton du jeu a l'image, lit son etat (contour vert) et clique dessus dans chaque box choisie.
-// Ne lit pas la memoire du jeu. Desactive par defaut : a n'utiliser que sur un serveur qui l'autorise.
+// Ne lit pas la memoire du jeu. N'agit que si le joueur clique sur le bouton rond ; se masque dans les reglages.
 using System;
 using System.Collections.Generic;
 using System.Drawing;

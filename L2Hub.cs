@@ -102,7 +102,7 @@ class Config
 {
     public string Path = "", Args = "";
     public int Delay = 5;
-    public bool Farm = false; public bool[] FarmOn = new bool[Max]; public double FarmScale = 0; // auto-farm : bouton affiche, box cochees, echelle du bouton trouvee la derniere fois
+    public bool Farm = true; public bool[] FarmOn = new bool[Max]; public double FarmScale = 0; // auto-farm : bouton affiche, box cochees, echelle du bouton trouvee la derniere fois
     public bool AutoRestart = true, Sounds = true, Alerts = true, AutoUpdate = true, Configured = false; // Configured : premiere configuration validee
     public const int Max = 12;
     public string Win = ""; // place de L2 Hub : x,y,largeur,hauteur,agrandi
@@ -135,7 +135,7 @@ class Config
                 if (k == "path") c.Path = v;
                 else if (k == "args") c.Args = v;
                 else if (k == "win") c.Win = v;
-                else if (k == "farm") c.Farm = v == "1";
+                else if (k == "autofarm") c.Farm = v == "1";
                 else if (k == "farmbox") { for (int j = 0; j < Max && j < v.Length; j++) c.FarmOn[j] = v[j] == '1'; }
                 else if (k == "farmscale") { int q; if (int.TryParse(v, out q) && q >= 80 && q <= 200) c.FarmScale = q / 100.0; }
                 else if (k == "configured") c.Configured = v == "1";
@@ -164,7 +164,7 @@ class Config
         List<string> l = new List<string>();
         l.Add("path=" + Path); l.Add("args=" + Args); l.Add("win=" + Win); l.Add("delay=" + Delay); l.Add("count=" + Count); l.Add("cols=" + Cols); l.Add("bar=" + Bar);
         l.Add("configured=" + (Configured ? "1" : "0")); l.Add("autorestart=" + (AutoRestart ? "1" : "0")); l.Add("sounds=" + (Sounds ? "1" : "0")); l.Add("alerts=" + (Alerts ? "1" : "0")); l.Add("autoupdate=" + (AutoUpdate ? "1" : "0"));
-        string on = ""; foreach (bool f in FarmOn) on += f ? "1" : "0"; l.Add("farm=" + (Farm ? "1" : "0")); l.Add("farmbox=" + on); l.Add("farmscale=" + (int)Math.Round(FarmScale * 100));
+        string on = ""; foreach (bool f in FarmOn) on += f ? "1" : "0"; l.Add("autofarm=" + (Farm ? "1" : "0")); l.Add("farmbox=" + on); l.Add("farmscale=" + (int)Math.Round(FarmScale * 100));
         for (int i = 0; i < Names.Length; i++) l.Add("name" + i + "=" + Names[i]);
         try { File.WriteAllLines(FileName, l.ToArray()); } catch (Exception) { }
     }
@@ -1142,7 +1142,7 @@ partial class MainForm : Form
             GCheck al = new GCheck("Me prévenir si une box se ferme ou se déconnecte"); al.Checked = Cfg.Alerts; if (!first) f.Put(al, 352, y + 496, 350, 28);
             GCheck so = new GCheck("Son des alertes"); so.Checked = Cfg.Sounds; if (!first) f.Put(so, 352, y + 528, 350, 28);
             GCheck ar = new GCheck("Relancer toute seule une box qui plante"); ar.Checked = Cfg.AutoRestart; if (!first) f.Put(ar, 24, y + 528, 320, 28);
-            GCheck fa = new GCheck("Bouton d'auto-farm pour toutes les box (si ton serveur l'autorise)"); fa.Checked = Cfg.Farm; if (!first) f.Put(fa, 24, y + 560, 660, 28);
+            GCheck fa = new GCheck("Bouton d'auto-farm pour toutes les box"); fa.Checked = Cfg.Farm; if (!first) f.Put(fa, 24, y + 560, 660, 28);
             bool check = false;
             if (!first) { GButton chk = f.Btn("Vérifier maintenant", false, 24, y + 606, 170); chk.Click += delegate { check = true; f.DialogResult = DialogResult.OK; }; }
             f.Buttons(first ? "Commencer" : "Enregistrer", first ? "Plus tard" : "Annuler"); f.ActiveControl = path;
