@@ -1,5 +1,5 @@
-- Nouveau : connexion automatique. Clique sur une box éteinte, choisis ton compte, et L2 Hub se connecte jusqu'à la sélection du personnage.
-- Pour ajouter un compte, choisis « Nouveau compte… » dans ce menu. Pour le modifier ou le supprimer : Réglages, puis « Comptes et connexion automatique… ».
-- Tout se fait en arrière-plan : ta souris et ton clavier restent libres, et plusieurs box peuvent se connecter en même temps.
-- Chaque box retient son dernier compte. « Tout lancer » et la relance après un plantage le reprennent.
-- Les logins et mots de passe restent sur ton PC, chiffrés par Windows et liés à ta session. Ils ne sont envoyés à personne d'autre que le jeu.
+- Gestionnaire de mots de passe : clique sur une box éteinte, choisis ton compte, et L2 Hub se connecte tout seul jusqu'à la sélection du personnage. Tout se fait en arrière-plan, ta souris et ton clavier restent libres.
+- Tes comptes sont enregistrés sur ton PC, chiffrés par Windows. Chaque box retient le dernier compte utilisé, et « Tout lancer » les reprend.
+- L2 Hub s'adapte maintenant à l'affichage de ton PC, y compris si Windows agrandit les textes et les fenêtres, pour la connexion automatique comme pour l'auto-farm.
+- Si ton écran de connexion n'est pas reconnu, L2 Hub te propose de lui montrer les boutons. Il s'en souvient ensuite.
+- Chaque mise à jour est désormais annoncée automatiquement sur le Discord du clan, dans le salon L2 Hub.
