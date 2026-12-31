@@ -74,6 +74,20 @@ static class Native
         else { INPUT i = new INPUT(); i.dx = x; i.dy = y; i.flags = flags; Send32(1, new INPUT[] { i }, Marshal.SizeOf(typeof(INPUT))); }
     }
     public const int Move = 0xC001;
+    [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint f);
+    [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
+    // Image d'une fenetre cachee derriere une autre (Windows 8.1 et plus). null si Windows ne la donne pas.
+    public static Bitmap Picture(IntPtr h)
+    {
+        RECT c; if (IsHungAppWindow(h) || !GetClientRect(h, out c) || c.R < 120 || c.B < 120) return null;
+        Bitmap b = new Bitmap(c.R, c.B, System.Drawing.Imaging.PixelFormat.Format32bppRgb); bool ok;
+        using (Graphics g = Graphics.FromImage(b)) { IntPtr dc = g.GetHdc(); try { ok = PrintWindow(h, dc, 3); } finally { g.ReleaseHdc(dc); } }
+        if (!ok) { b.Dispose(); return null; }
+        return b;
+    }
+    // Agrandissement applique par Windows a un jeu qui ne gere pas l'echelle d'affichage.
+    public static double Stretch(IntPtr h) { try { uint d = GetDpiForWindow(h); return d == 0 ? 1 : Math.Max(1, Ui.Scale * 96.0 / d); } catch (EntryPointNotFoundException) { return 1; } }
+    public static void Post(IntPtr h, uint m, int w, Point p) { PostMessage(h, m, new IntPtr(w), new IntPtr(p.Y << 16 | p.X & 0xFFFF)); }
     [DllImport("dwmapi.dll")] public static extern int DwmRegisterThumbnail(IntPtr dst, IntPtr src, out IntPtr t);
     [DllImport("dwmapi.dll")] public static extern int DwmUnregisterThumbnail(IntPtr t);
     [DllImport("dwmapi.dll")] public static extern int DwmUpdateThumbnailProperties(IntPtr t, ref THUMB p);
@@ -102,7 +116,7 @@ class Config
 {
     public string Path = "", Args = "";
     public int Delay = 5;
-    public bool Farm = true; public bool[] FarmOn = new bool[Max]; public double FarmScale = 0; // auto-farm : bouton affiche, box cochees, echelle du bouton trouvee la derniere fois
+    public bool Farm = true; public bool[] FarmOn = new bool[Max]; public double FarmScale = 0; public int FarmHow = 0; // auto-farm : bouton affiche, box cochees, echelle du bouton trouvee la derniere fois
     public bool AutoRestart = true, Sounds = true, Alerts = true, AutoUpdate = true, Configured = false; // Configured : premiere configuration validee
     public const int Max = 12;
     public string Win = ""; // place de L2 Hub : x,y,largeur,hauteur,agrandi
@@ -137,6 +151,7 @@ class Config
                 else if (k == "win") c.Win = v;
                 else if (k == "autofarm") c.Farm = v == "1";
                 else if (k == "farmbox") { for (int j = 0; j < Max && j < v.Length; j++) c.FarmOn[j] = v[j] == '1'; }
+                else if (k == "farmhow") { int q; if (int.TryParse(v, out q) && q >= 1 && q <= 3) c.FarmHow = q; }
                 else if (k == "farmscale") { int q; if (int.TryParse(v, out q) && q >= 80 && q <= 200) c.FarmScale = q / 100.0; }
                 else if (k == "configured") c.Configured = v == "1";
                 else if (k == "autorestart") c.AutoRestart = v == "1";
@@ -164,7 +179,7 @@ class Config
         List<string> l = new List<string>();
         l.Add("path=" + Path); l.Add("args=" + Args); l.Add("win=" + Win); l.Add("delay=" + Delay); l.Add("count=" + Count); l.Add("cols=" + Cols); l.Add("bar=" + Bar);
         l.Add("configured=" + (Configured ? "1" : "0")); l.Add("autorestart=" + (AutoRestart ? "1" : "0")); l.Add("sounds=" + (Sounds ? "1" : "0")); l.Add("alerts=" + (Alerts ? "1" : "0")); l.Add("autoupdate=" + (AutoUpdate ? "1" : "0"));
-        string on = ""; foreach (bool f in FarmOn) on += f ? "1" : "0"; l.Add("autofarm=" + (Farm ? "1" : "0")); l.Add("farmbox=" + on); l.Add("farmscale=" + (int)Math.Round(FarmScale * 100));
+        string on = ""; foreach (bool f in FarmOn) on += f ? "1" : "0"; l.Add("autofarm=" + (Farm ? "1" : "0")); l.Add("farmbox=" + on); l.Add("farmhow=" + FarmHow); l.Add("farmscale=" + (int)Math.Round(FarmScale * 100));
         for (int i = 0; i < Names.Length; i++) l.Add("name" + i + "=" + Names[i]);
         try { File.WriteAllLines(FileName, l.ToArray()); } catch (Exception) { }
     }
@@ -264,7 +279,7 @@ class Box
     public string Alert; public DateTime AlertAt, Touched, Alive, ConnSince, LastConn, HungSince; public bool Hung, Restart, Extra, Crashed, Adopted, Asked; // Asked : fermeture demandee dans L2 Hub, memorisee jusqu'a la fin du processus // Extra : box ponctuelle, sa case disparait a la fermeture
     public bool Detached, Full; public Rectangle Spot; public int Style; // sortie de L2 Hub : vraie fenetre, ailleurs a l'ecran
     public Size Play; // taille du jeu
-    public FarmHit Hit; public bool Farming, NoFarm; // auto-farm : place du bouton dans la fenetre, en marche, bouton introuvable au dernier essai
+    public FarmHit Hit, Back; public bool Farming, NoFarm; // auto-farm : place du bouton dans la fenetre, en marche, bouton introuvable au dernier essai
     public DateTime RelaunchAt = DateTime.MaxValue; public readonly List<DateTime> Crashes = new List<DateTime>();
     public bool Ready { get { return Hwnd != IntPtr.Zero && Native.IsWindow(Hwnd); } }
 }
@@ -843,7 +858,7 @@ partial class MainForm : Form
     void DropWindow(Box b)
     {
         if (b.Thumb != IntPtr.Zero) Native.DwmUnregisterThumbnail(b.Thumb);
-        b.Thumb = b.Hwnd = b.Candidate = IntPtr.Zero; b.Hit = null; b.Farming = b.NoFarm = false;
+        b.Thumb = b.Hwnd = b.Candidate = IntPtr.Zero; b.Hit = b.Back = null; b.Farming = b.NoFarm = false;
         if (Active == b)
         {
             Active = null; if (!grid) ShowGrid();

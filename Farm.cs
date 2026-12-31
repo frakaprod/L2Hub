@@ -241,22 +241,69 @@ partial class MainForm
     async void FarmRun(List<Box> l, bool on)
     {
         farming = true; farmStop = false; Toast.CloseFor("Auto-farm"); bool wasGrid = grid; Box was = Active; Point mouse = Cursor.Position; List<string> bad = new List<string>(); FarmShow();
+        List<Box> rest = new List<Box>(); bool opened = false; FarmLog("---- " + (on ? "lancer" : "arreter") + " sur " + l.Count + " box, methode connue : " + Cfg.FarmHow + (farmFront ? ", arriere-plan sans effet" : ""));
         try
         {
+            // 1. sans quitter la vue en cours. Une fois la methode connue, toutes les box partent en meme temps.
+            Dictionary<Box, Task<bool?>> all = new Dictionary<Box, Task<bool?>>();
             foreach (Box b in l)
             {
+                if (farmStop || farmFront) { rest.Add(b); continue; }
+                all[b] = FarmBack(b, on, mouse); if (Cfg.FarmHow != 1) await all[b]; if (exiting) return;
+            }
+            foreach (Box b in l)
+            {
+                if (!all.ContainsKey(b)) continue;
+                bool? r = await all[b]; if (exiting) return;
+                if (r == on) { b.NoFarm = false; b.Farming = on; b.Slot.Invalidate(); FarmShow(); } else rest.Add(b);
+            }
+            // 2. celles qui n'ont pas reagi : on les ouvre et on clique pour de vrai
+            foreach (Box b in rest)
+            {
+                if (!farmStop && !minimized) opened = true;
                 if (farmStop || exiting || minimized) break;
                 if (!b.Ready || b.Alert != null) continue;
                 bool? r = await FarmOne(b, on, mouse); if (exiting) return; if (farmStop && r == null) break;
-                b.NoFarm = r == null; if (r != null) b.Farming = r.Value;
+                FarmLog(Cfg.Names[b.Index] + " : ouverte en grand -> " + (r == null ? "bouton introuvable" : r == on ? "ok" : "sans effet")); b.NoFarm = r == null; if (r != null) b.Farming = r.Value;
                 if (r != on) bad.Add(Cfg.Names[b.Index]); b.Slot.Invalidate(); FarmShow();
             }
         }
-        catch (Exception) { }
+        catch (Exception x) { FarmLog(x.ToString()); }
         farming = false; if (exiting) return;
-        if (!minimized) { if (wasGrid || was == null || !was.Ready) ShowGrid(); else SwitchTo(was); }
+        if (opened && !minimized) { if (wasGrid || was == null || !was.Ready) ShowGrid(); else SwitchTo(was); }
         FarmShow(); Cfg.Save();
         if (bad.Count > 0) Toast.Show(Screen.FromControl(this), "Auto-farm", (bad.Count == 1 ? "Sans réponse : " : bad.Count + " box sans réponse : ") + string.Join(", ", bad.ToArray()), false, null, null, null);
+    }
+    // Version d'essai seulement : trace lisible a cote du programme.
+    static void FarmLog(string t) { if (BuildInfo.Version != "1.7.9") return; try { File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "autofarm-essai.txt"), DateTime.Now.ToString("HH:mm:ss.fff ") + t + "\r\n"); } catch (Exception) { } }
+    bool farmFront; // le jeu ignore les clics en arriere-plan : inutile d'insister jusqu'au prochain demarrage de L2 Hub
+    static Task<Shot> Peek(IntPtr h) { return Task.Run(delegate { using (Bitmap b = Native.Picture(h)) return b == null ? null : Shot.From(b); }); }
+    // Lit et clique sans afficher la box. Trois facons, de la plus discrete a la plus insistante :
+    // 1 messages de souris, 2 avec la vraie souris posee au bon endroit, 3 en annoncant aussi au jeu qu'il est actif. null : image ou bouton introuvable.
+    async Task<bool?> FarmBack(Box b, bool on, Point mouse)
+    {
+        string name = Cfg.Names[b.Index]; IntPtr h = b.Hwnd; if (Native.IsIconic(h)) return null;
+        Shot s = await Peek(h); if (s == null || exiting || h != b.Hwnd) { FarmLog(name + " : pas d'image en arriere-plan"); return null; }
+        float max = 0; foreach (float q in s.G) if (q > max) max = q; if (max < 8) { FarmLog(name + " : image noire en arriere-plan"); return null; }
+        FarmHit last = b.Back, hit = await Task.Run(delegate { return FarmFinder.Find(s, last, last == null ? 0 : last.Scale); });
+        if (hit == null || exiting || h != b.Hwnd) { FarmLog(name + " : bouton introuvable en arriere-plan, image " + s.W + "x" + s.H); return null; }
+        b.Back = hit; double k = Native.Stretch(h), screen = Cfg.FarmScale > 0 ? Cfg.FarmScale : 1, f = screen / (k * hit.Scale); Point p = new Point((int)Math.Round(hit.At.X * f), (int)Math.Round(hit.At.Y * f)); // pixels du jeu
+        FarmLog(name + " : bouton " + (hit.On ? "allume" : "eteint") + " en " + hit.At + " x" + hit.Scale + " score " + hit.Score.ToString("0.00") + ", clic en " + p + ", echelle " + k);
+        bool now = hit.On; int from = Cfg.FarmHow > 0 ? Cfg.FarmHow : 1, to = Cfg.FarmHow > 0 ? Cfg.FarmHow : 3;
+        for (int how = from; how <= to && now != on; how++)
+        {
+            if (farmStop) return now;
+            Rectangle c = ClientOf(b); Point at = new Point(c.X + (int)(hit.At.X * screen / hit.Scale), c.Y + (int)(hit.At.Y * screen / hit.Scale)); bool real = how >= 2 && SystemInformation.VirtualScreen.Contains(at);
+            if (real) { Native.Mouse(Native.Move, at); await Task.Delay(40); }
+            if (how == 3) { Native.Post(h, 0x86, 1, Point.Empty); Native.Post(h, 0x6, 1, Point.Empty); Native.Post(h, 0x7, 0, Point.Empty); await Task.Delay(60); }
+            Native.Post(h, 0x200, 0, p); await Task.Delay(50); Native.Post(h, 0x201, 1, p); await Task.Delay(60); Native.Post(h, 0x202, 0, p); await Task.Delay(60);
+            if (how == 3 && Native.GetForegroundWindow() != h) { Native.Post(h, 0x6, 0, Point.Empty); Native.Post(h, 0x8, 0, Point.Empty); }
+            if (real) Native.Mouse(Native.Move, mouse);
+            for (int i = 0; i < 8 && now != on; i++) { await Task.Delay(110); if (exiting || h != b.Hwnd) return null; s = await Peek(h); if (s != null) now = FarmFinder.IsOn(s, hit.At, hit.Scale); }
+            FarmLog(name + " : methode " + how + (now == on ? " ok" : " sans effet")); if (now == on) Cfg.FarmHow = how;
+        }
+        if (now != on && Cfg.FarmHow == 0) farmFront = true;
+        return now;
     }
     // Affiche la box, trouve le bouton, clique s'il n'est pas deja dans l'etat voulu, puis verifie. null : bouton introuvable.
     async Task<bool?> FarmOne(Box b, bool on, Point mouse)
