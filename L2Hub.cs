@@ -87,7 +87,7 @@ static class Native
     }
     // Agrandissement applique par Windows a un jeu qui ne gere pas l'echelle d'affichage.
     public static double Stretch(IntPtr h) { try { uint d = GetDpiForWindow(h); return d == 0 ? 1 : Math.Max(1, Ui.Scale * 96.0 / d); } catch (EntryPointNotFoundException) { return 1; } }
-    public static void Post(IntPtr h, uint m, int w, Point p) { PostMessage(h, m, new IntPtr(w), new IntPtr(p.Y << 16 | p.X & 0xFFFF)); }
+    [DllImport("user32.dll")] public static extern bool SetLayeredWindowAttributes(IntPtr h, int key, byte alpha, int flags);
     [DllImport("dwmapi.dll")] public static extern int DwmRegisterThumbnail(IntPtr dst, IntPtr src, out IntPtr t);
     [DllImport("dwmapi.dll")] public static extern int DwmUnregisterThumbnail(IntPtr t);
     [DllImport("dwmapi.dll")] public static extern int DwmUpdateThumbnailProperties(IntPtr t, ref THUMB p);
@@ -116,7 +116,7 @@ class Config
 {
     public string Path = "", Args = "";
     public int Delay = 5;
-    public bool Farm = true; public bool[] FarmOn = new bool[Max]; public double FarmScale = 0; public int FarmHow = 0; // auto-farm : bouton affiche, box cochees, echelle du bouton trouvee la derniere fois
+    public bool Farm = true; public bool[] FarmOn = new bool[Max]; public double FarmScale = 0; // auto-farm : bouton affiche, box cochees, echelle du bouton trouvee la derniere fois
     public bool AutoRestart = true, Sounds = true, Alerts = true, AutoUpdate = true, Configured = false; // Configured : premiere configuration validee
     public const int Max = 12;
     public string Win = ""; // place de L2 Hub : x,y,largeur,hauteur,agrandi
@@ -151,7 +151,6 @@ class Config
                 else if (k == "win") c.Win = v;
                 else if (k == "autofarm") c.Farm = v == "1";
                 else if (k == "farmbox") { for (int j = 0; j < Max && j < v.Length; j++) c.FarmOn[j] = v[j] == '1'; }
-                else if (k == "farmhow") { int q; if (int.TryParse(v, out q) && q >= 1 && q <= 3) c.FarmHow = q; }
                 else if (k == "farmscale") { int q; if (int.TryParse(v, out q) && q >= 80 && q <= 200) c.FarmScale = q / 100.0; }
                 else if (k == "configured") c.Configured = v == "1";
                 else if (k == "autorestart") c.AutoRestart = v == "1";
@@ -179,7 +178,7 @@ class Config
         List<string> l = new List<string>();
         l.Add("path=" + Path); l.Add("args=" + Args); l.Add("win=" + Win); l.Add("delay=" + Delay); l.Add("count=" + Count); l.Add("cols=" + Cols); l.Add("bar=" + Bar);
         l.Add("configured=" + (Configured ? "1" : "0")); l.Add("autorestart=" + (AutoRestart ? "1" : "0")); l.Add("sounds=" + (Sounds ? "1" : "0")); l.Add("alerts=" + (Alerts ? "1" : "0")); l.Add("autoupdate=" + (AutoUpdate ? "1" : "0"));
-        string on = ""; foreach (bool f in FarmOn) on += f ? "1" : "0"; l.Add("autofarm=" + (Farm ? "1" : "0")); l.Add("farmbox=" + on); l.Add("farmhow=" + FarmHow); l.Add("farmscale=" + (int)Math.Round(FarmScale * 100));
+        string on = ""; foreach (bool f in FarmOn) on += f ? "1" : "0"; l.Add("autofarm=" + (Farm ? "1" : "0")); l.Add("farmbox=" + on); l.Add("farmscale=" + (int)Math.Round(FarmScale * 100));
         for (int i = 0; i < Names.Length; i++) l.Add("name" + i + "=" + Names[i]);
         try { File.WriteAllLines(FileName, l.ToArray()); } catch (Exception) { }
     }
@@ -279,7 +278,7 @@ class Box
     public string Alert; public DateTime AlertAt, Touched, Alive, ConnSince, LastConn, HungSince; public bool Hung, Restart, Extra, Crashed, Adopted, Asked; // Asked : fermeture demandee dans L2 Hub, memorisee jusqu'a la fin du processus // Extra : box ponctuelle, sa case disparait a la fermeture
     public bool Detached, Full; public Rectangle Spot; public int Style; // sortie de L2 Hub : vraie fenetre, ailleurs a l'ecran
     public Size Play; // taille du jeu
-    public FarmHit Hit, Back; public bool Farming, NoFarm; // auto-farm : place du bouton dans la fenetre, en marche, bouton introuvable au dernier essai
+    public FarmHit Hit, Back; public int Look; public bool Farming, NoFarm; // auto-farm : place du bouton dans la fenetre, en marche, bouton introuvable au dernier essai
     public DateTime RelaunchAt = DateTime.MaxValue; public readonly List<DateTime> Crashes = new List<DateTime>();
     public bool Ready { get { return Hwnd != IntPtr.Zero && Native.IsWindow(Hwnd); } }
 }
@@ -654,12 +653,12 @@ partial class MainForm : Form
         foreach (Box b in boxes) if (b.Alert != null) bad = Cfg.Names[b.Index] + " : " + b.Alert.ToLower();
         List<int> st = new List<int>(); foreach (Box b in boxes) if (InUse(b)) st.Add(b.Alert != null ? 3 : b.Ready ? 2 : Busy(b) ? 1 : 0);
         bar.SetState(st.ToArray(), bad.Length > 0 ? bad : n == 0 && queue.Count == 0 ? "" : n + " / " + st.Count + " en jeu" + (queue.Count > 0 ? ", " + queue.Count + " en attente" : ""));
-        if (!moving && !minimized) { CheckRoom(); LayoutBoxes(); }
+        if (!moving && !minimized && !farming) { CheckRoom(); LayoutBoxes(); }
         if (pending != null && ready && Enabled && grid && !minimized) { Updater u = pending; pending = null; BeginInvoke((MethodInvoker)delegate { ShowUpdate(u); }); }
         IntPtr fg = Native.GetForegroundWindow();
         Box fb = ByHwnd(fg);
-        if (grid && fb != null && !fb.Detached && !Settled(fb)) Native.SetForegroundWindow(Handle); // un client qui charge ne vole pas la main
-        if (Enabled && !minimized && (fb != null && !fb.Detached || fg == Handle)) FixZ(false);
+        if (!farming && grid && fb != null && !fb.Detached && !Settled(fb)) Native.SetForegroundWindow(Handle); // un client qui charge ne vole pas la main
+        if (Enabled && !minimized && !farming && (fb != null && !fb.Detached || fg == Handle)) FixZ(false);
         foreach (Box b in boxes) if (b.Detached && b.Ready && !Native.IsIconic(b.Hwnd)) { Native.RECT q; if (Native.GetWindowRect(b.Hwnd, out q)) b.Spot = Rectangle.FromLTRB(q.L, q.T, q.R, q.B); }
     }
     // ---------- Alertes ----------
@@ -977,7 +976,7 @@ partial class MainForm : Form
         if (grid || b != Active) { if (Settled(b)) SwitchTo(b); else FixZ(false); }
         else FixZ(false);
     }
-    protected override void OnActivated(EventArgs e) { base.OnActivated(e); if (minimized || exiting || boxes[N - 1] == null) return;
+    protected override void OnActivated(EventArgs e) { base.OnActivated(e); if (minimized || exiting || farming || boxes[N - 1] == null) return;
         FixZ(true);
     }
     protected override void OnMove(EventArgs e) { base.OnMove(e); if (area != null && Size == sizeAtMove) LayoutBoxes(); }

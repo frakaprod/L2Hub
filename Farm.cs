@@ -240,70 +240,100 @@ partial class MainForm
     }
     async void FarmRun(List<Box> l, bool on)
     {
-        farming = true; farmStop = false; Toast.CloseFor("Auto-farm"); bool wasGrid = grid; Box was = Active; Point mouse = Cursor.Position; List<string> bad = new List<string>(); FarmShow();
-        List<Box> rest = new List<Box>(); bool opened = false; FarmLog("---- " + (on ? "lancer" : "arreter") + " sur " + l.Count + " box, methode connue : " + Cfg.FarmHow + (farmFront ? ", arriere-plan sans effet" : ""));
+        farming = true; farmStop = false; Toast.CloseFor("Auto-farm"); Point mouse = Cursor.Position; List<Box> todo = new List<Box>(), blind = new List<Box>(), bad = new List<Box>(); FarmShow();
+        FarmLog("---- " + (on ? "lancer" : "arreter") + " sur " + l.Count + " box"); Veil veil = null; bool wasGrid = grid; Box was = Active; IntPtr front = Native.GetForegroundWindow();
         try
         {
-            // 1. sans quitter la vue en cours. Une fois la methode connue, toutes les box partent en meme temps.
-            Dictionary<Box, Task<bool?>> all = new Dictionary<Box, Task<bool?>>();
-            foreach (Box b in l)
+            // 1. lire toutes les box en meme temps, sans les afficher
+            Task<bool?>[] t = new Task<bool?>[l.Count]; for (int i = 0; i < t.Length; i++) t[i] = FarmLook(l[i]);
+            await Task.WhenAll(t); if (exiting) return;
+            for (int i = 0; i < t.Length; i++) if (t[i].Result == null) blind.Add(l[i]); else { l[i].NoFarm = false; l[i].Farming = t[i].Result.Value; l[i].Slot.Invalidate(); if (l[i].Farming != on) todo.Add(l[i]); }
+            FarmShow();
+            // 2. cliquer : une image fige l'ecran pendant que chaque box passe devant, dessous. Deux passages au plus.
+            for (int pass = 0; pass < 2 && todo.Count > 0 && !farmStop && !minimized; pass++)
             {
-                if (farmStop || farmFront) { rest.Add(b); continue; }
-                all[b] = FarmBack(b, on, mouse); if (Cfg.FarmHow != 1) await all[b]; if (exiting) return;
+                if (veil == null)
+                {
+                    Rectangle z = Bounds; if (WindowState == FormWindowState.Maximized) z.Intersect(Screen.FromControl(this).Bounds);
+                    foreach (Box b in todo) if (!b.Detached) z = Rectangle.Union(z, new Rectangle(area.PointToScreen(Point.Empty), b.Play));
+                    z.Intersect(SystemInformation.VirtualScreen); veil = new Veil(z); veil.Show(); veil.Update(); await Task.Delay(30);
+                }
+                foreach (Box b in todo.ToArray())
+                {
+                    if (farmStop || exiting || minimized) break;
+                    if (!b.Ready) { todo.Remove(b); continue; }
+                    if (pass > 0) { Shot s = await Peek(b.Hwnd); if (s != null && b.Ready) b.Farming = FarmFinder.IsOn(s, b.Back.At, b.Back.Scale); } // a pu reagir en retard
+                    if (b.Farming != on) { bool r = await FarmHit1(b, on, mouse, veil); if (exiting) return; b.Farming = r; }
+                    if (b.Farming == on) todo.Remove(b); b.Slot.Invalidate(); FarmShow();
+                }
             }
-            foreach (Box b in l)
+            if (!farmStop) bad.AddRange(todo);
+        }
+        catch (Exception x) { FarmLog(x.ToString()); }
+        if (exiting) return;
+        if (veil != null && !minimized)
+        {   // tout remettre en place sous l'image avant de la retirer
+            LayoutBoxes(); if (!wasGrid && was != null && was.Ready) { FixZ(true); Native.SetForegroundWindow(was.Hwnd); } else { Native.SetForegroundWindow(front == Handle || !Native.IsWindow(front) ? Handle : front); FixZ(false); }
+            await Task.Delay(160); if (exiting) return; if (wasGrid) FixZ(false);
+        }
+        if (veil != null) { veil.Close(); veil.Dispose(); }
+        // 3. image en arriere-plan indisponible : ouvrir la box pour de bon
+        bool opened = false;
+        try
+        {
+            foreach (Box b in blind)
             {
-                if (!all.ContainsKey(b)) continue;
-                bool? r = await all[b]; if (exiting) return;
-                if (r == on) { b.NoFarm = false; b.Farming = on; b.Slot.Invalidate(); FarmShow(); } else rest.Add(b);
-            }
-            // 2. celles qui n'ont pas reagi : on les ouvre et on clique pour de vrai
-            foreach (Box b in rest)
-            {
-                if (!farmStop && !minimized) opened = true;
                 if (farmStop || exiting || minimized) break;
-                if (!b.Ready || b.Alert != null) continue;
-                bool? r = await FarmOne(b, on, mouse); if (exiting) return; if (farmStop && r == null) break;
-                FarmLog(Cfg.Names[b.Index] + " : ouverte en grand -> " + (r == null ? "bouton introuvable" : r == on ? "ok" : "sans effet")); b.NoFarm = r == null; if (r != null) b.Farming = r.Value;
-                if (r != on) bad.Add(Cfg.Names[b.Index]); b.Slot.Invalidate(); FarmShow();
+                if (!b.Ready) continue; if (b.Look == 1) { b.NoFarm = true; b.Farming = false; bad.Add(b); continue; } // image bien recue : le bouton n'y est pas
+                opened = true; bool? r = await FarmOne(b, on, mouse); if (exiting) return; if (farmStop && r == null) break;
+                FarmLog(Cfg.Names[b.Index] + " : ouverte en grand -> " + (r == null ? "bouton introuvable" : r == on ? "ok" : "sans effet")); b.NoFarm = r == null; b.Farming = r == true; if (r != on) bad.Add(b); b.Slot.Invalidate(); FarmShow();
             }
         }
         catch (Exception x) { FarmLog(x.ToString()); }
         farming = false; if (exiting) return;
         if (opened && !minimized) { if (wasGrid || was == null || !was.Ready) ShowGrid(); else SwitchTo(was); }
-        FarmShow(); Cfg.Save();
-        if (bad.Count > 0) Toast.Show(Screen.FromControl(this), "Auto-farm", (bad.Count == 1 ? "Sans réponse : " : bad.Count + " box sans réponse : ") + string.Join(", ", bad.ToArray()), false, null, null, null);
+        FarmLog("fin"); FarmShow(); Cfg.Save(); List<string> names = new List<string>(); foreach (Box b in bad) names.Add(Cfg.Names[b.Index]);
+        if (bad.Count > 0) Toast.Show(Screen.FromControl(this), "Auto-farm", (bad.Count == 1 ? "Sans réponse : " : bad.Count + " box sans réponse : ") + string.Join(", ", names.ToArray()), false, null, null, null);
     }
     // Version d'essai seulement : trace lisible a cote du programme.
     static void FarmLog(string t) { if (BuildInfo.Version != "1.7.9") return; try { File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "autofarm-essai.txt"), DateTime.Now.ToString("HH:mm:ss.fff ") + t + "\r\n"); } catch (Exception) { } }
-    bool farmFront; // le jeu ignore les clics en arriere-plan : inutile d'insister jusqu'au prochain demarrage de L2 Hub
+    double backScale; // echelle du bouton dans les images d'arriere-plan, une fois trouvee : recherche bien plus courte
     static Task<Shot> Peek(IntPtr h) { return Task.Run(delegate { using (Bitmap b = Native.Picture(h)) return b == null ? null : Shot.From(b); }); }
-    // Lit et clique sans afficher la box. Trois facons, de la plus discrete a la plus insistante :
-    // 1 messages de souris, 2 avec la vraie souris posee au bon endroit, 3 en annoncant aussi au jeu qu'il est actif. null : image ou bouton introuvable.
-    async Task<bool?> FarmBack(Box b, bool on, Point mouse)
+    // Etat de l'auto-farm lu sans afficher la box. null : illisible. Box.Look = 1 si l'image est bonne mais sans bouton.
+    async Task<bool?> FarmLook(Box b)
     {
-        string name = Cfg.Names[b.Index]; IntPtr h = b.Hwnd; if (Native.IsIconic(h)) return null;
-        Shot s = await Peek(h); if (s == null || exiting || h != b.Hwnd) { FarmLog(name + " : pas d'image en arriere-plan"); return null; }
-        float max = 0; foreach (float q in s.G) if (q > max) max = q; if (max < 8) { FarmLog(name + " : image noire en arriere-plan"); return null; }
-        FarmHit last = b.Back, hit = await Task.Run(delegate { return FarmFinder.Find(s, last, last == null ? 0 : last.Scale); });
-        if (hit == null || exiting || h != b.Hwnd) { FarmLog(name + " : bouton introuvable en arriere-plan, image " + s.W + "x" + s.H); return null; }
-        b.Back = hit; double k = Native.Stretch(h), screen = Cfg.FarmScale > 0 ? Cfg.FarmScale : 1, f = screen / (k * hit.Scale); Point p = new Point((int)Math.Round(hit.At.X * f), (int)Math.Round(hit.At.Y * f)); // pixels du jeu
-        FarmLog(name + " : bouton " + (hit.On ? "allume" : "eteint") + " en " + hit.At + " x" + hit.Scale + " score " + hit.Score.ToString("0.00") + ", clic en " + p + ", echelle " + k);
-        bool now = hit.On; int from = Cfg.FarmHow > 0 ? Cfg.FarmHow : 1, to = Cfg.FarmHow > 0 ? Cfg.FarmHow : 3;
-        for (int how = from; how <= to && now != on; how++)
+        string name = Cfg.Names[b.Index]; IntPtr h = b.Hwnd; b.Look = 0; double k = Native.Stretch(h);
+        if (Native.IsIconic(h) || k > 1.01 && Cfg.FarmScale == 0) return null;
+        for (int i = 0; i < 2; i++)
         {
-            if (farmStop) return now;
-            Rectangle c = ClientOf(b); Point at = new Point(c.X + (int)(hit.At.X * screen / hit.Scale), c.Y + (int)(hit.At.Y * screen / hit.Scale)); bool real = how >= 2 && SystemInformation.VirtualScreen.Contains(at);
-            if (real) { Native.Mouse(Native.Move, at); await Task.Delay(40); }
-            if (how == 3) { Native.Post(h, 0x86, 1, Point.Empty); Native.Post(h, 0x6, 1, Point.Empty); Native.Post(h, 0x7, 0, Point.Empty); await Task.Delay(60); }
-            Native.Post(h, 0x200, 0, p); await Task.Delay(50); Native.Post(h, 0x201, 1, p); await Task.Delay(60); Native.Post(h, 0x202, 0, p); await Task.Delay(60);
-            if (how == 3 && Native.GetForegroundWindow() != h) { Native.Post(h, 0x6, 0, Point.Empty); Native.Post(h, 0x8, 0, Point.Empty); }
-            if (real) Native.Mouse(Native.Move, mouse);
-            for (int i = 0; i < 8 && now != on; i++) { await Task.Delay(110); if (exiting || h != b.Hwnd) return null; s = await Peek(h); if (s != null) now = FarmFinder.IsOn(s, hit.At, hit.Scale); }
-            FarmLog(name + " : methode " + how + (now == on ? " ok" : " sans effet")); if (now == on) Cfg.FarmHow = how;
+            Shot s = await Peek(h); if (s == null || exiting || h != b.Hwnd) { FarmLog(name + " : pas d'image"); return null; }
+            float max = 0; foreach (float q in s.G) if (q > max) max = q; if (max < 8) { FarmLog(name + " : image noire"); return null; }
+            double known = backScale; FarmHit last = b.Back, hit = await Task.Run(delegate { return FarmFinder.Find(s, last, known); }); if (exiting || h != b.Hwnd) return null;
+            if (hit == null) { b.Look = 1; b.Back = null; await Task.Delay(120); continue; } // effet a l'ecran devant le bouton ? deuxieme lecture
+            b.Look = 2; b.Back = hit; backScale = hit.Scale; FarmLog(name + " : bouton " + (hit.On ? "allume" : "eteint") + " en " + hit.At + " x" + hit.Scale + " score " + hit.Score.ToString("0.00") + ", image " + s.W + "x" + s.H + ", echelle " + k); return hit.On;
         }
-        if (now != on && Cfg.FarmHow == 0) farmFront = true;
-        return now;
+        FarmLog(name + " : bouton introuvable"); return null;
+    }
+    // Met la box devant, sous l'image figee, clique avec la vraie souris et rend l'etat obtenu.
+    async Task<bool> FarmHit1(Box b, bool on, Point mouse, Veil veil)
+    {
+        string name = Cfg.Names[b.Index]; IntPtr h = b.Hwnd; uint keep = Native.NOMOVE | Native.NOSIZE;
+        if (!b.Detached) { Rectangle c0 = ClientOf(b); Point want = area.PointToScreen(Point.Empty); if (c0.Location != want) Native.Pos(h, IntPtr.Zero, new Rectangle(want, Size.Empty), Native.NOZORDER | Native.NOSIZE); } // rangee hors de l'ecran
+        Native.SetForegroundWindow(h); double f = Native.Stretch(h) > 1.01 ? Cfg.FarmScale / b.Back.Scale : 1; Point p = Point.Empty; bool there = false;
+        for (int i = 0; i < 16 && !there; i++)
+        {
+            await Task.Delay(50); if (exiting || !b.Ready) return b.Farming;
+            Rectangle c = ClientOf(b); p = new Point(c.X + (int)Math.Round(b.Back.At.X * f), c.Y + (int)Math.Round(b.Back.At.Y * f)); there = Mine(b, p) && Native.GetForegroundWindow() == h;
+            if (!there && i % 4 == 3) { Native.Pos(h, veil.Handle, Rectangle.Empty, keep); Native.Pos(h, new IntPtr(-2), Rectangle.Empty, keep); Native.SetForegroundWindow(h); }
+        }
+        if (!there) { FarmLog(name + " : impossible de la mettre devant, devant=" + (Native.GetForegroundWindow() == h) + " visible=" + Mine(b, p)); return b.Farming; }
+        await Task.Delay(120); there = false; // le jeu reprend la main sur la souris
+        for (int k = 0; k < 10 && !there; k++) { Native.Mouse(Native.Move, p); await Task.Delay(50); if (exiting || !b.Ready) return b.Farming; there = Mine(b, p) && Math.Abs(Cursor.Position.X - p.X) + Math.Abs(Cursor.Position.Y - p.Y) <= 12; }
+        if (!there) { FarmLog(name + " : souris pas en place " + Cursor.Position + " voulu " + p + " visible=" + Mine(b, p)); return b.Farming; }
+        bool sw = SystemInformation.MouseButtonsSwapped, now = !on;
+        Native.Mouse(sw ? 8 : 2, p); await Task.Delay(60); Native.Mouse(sw ? 16 : 4, p); await Task.Delay(80); Native.Mouse(Native.Move, mouse);
+        for (int i = 0; i < 10 && now != on; i++) { Shot s = await Peek(h); if (exiting || h != b.Hwnd) return b.Farming; if (s != null) now = FarmFinder.IsOn(s, b.Back.At, b.Back.Scale); if (now != on) await Task.Delay(80); }
+        FarmLog(name + " : clic en " + p + (now == on ? " ok" : " sans effet")); return now;
     }
     // Affiche la box, trouve le bouton, clique s'il n'est pas deja dans l'etat voulu, puis verifie. null : bouton introuvable.
     async Task<bool?> FarmOne(Box b, bool on, Point mouse)
@@ -346,4 +376,21 @@ partial class MainForm
             for (int i = 0; i < l.Count; i++) Cfg.FarmOn[l[i].Index] = c[i].Checked; Cfg.Save(); FarmShow();
         }
     }
+}
+
+// Image figee de l'ecran, au-dessus de tout, que la souris traverse : cache le passage des box pendant les clics.
+class Veil : Form
+{
+    readonly Bitmap shot;
+    protected override bool ShowWithoutActivation { get { return true; } }
+    protected override CreateParams CreateParams { get { CreateParams c = base.CreateParams; c.ExStyle |= 0x80000 | 0x20 | 0x08000000 | 0x80 | 0x8; return c; } } // superposee, traversee par les clics, jamais active, hors barre des taches, toujours devant
+    public Veil(Rectangle r)
+    {
+        shot = new Bitmap(r.Width, r.Height, PixelFormat.Format32bppRgb); using (Graphics g = Graphics.FromImage(shot)) g.CopyFromScreen(r.Location, Point.Empty, r.Size);
+        AutoScaleMode = AutoScaleMode.None; FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; DoubleBuffered = true; Bounds = r;
+    }
+    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Native.SetLayeredWindowAttributes(Handle, 0, 255, 2); }
+    protected override void OnPaintBackground(PaintEventArgs e) { }
+    protected override void OnPaint(PaintEventArgs e) { e.Graphics.DrawImageUnscaled(shot, 0, 0); }
+    protected override void Dispose(bool d) { base.Dispose(d); if (d) shot.Dispose(); }
 }
