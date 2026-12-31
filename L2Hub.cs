@@ -58,6 +58,22 @@ static class Native
     [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint ms, out IntPtr r);
     [DllImport("user32.dll")] public static extern IntPtr SetWinEventHook(uint a, uint b, IntPtr m, WinEventProc p, uint pid, uint th, uint f);
     [DllImport("user32.dll")] public static extern bool UnhookWinEvent(IntPtr h);
+    [StructLayout(LayoutKind.Sequential)] struct INPUT { public int type, dx, dy, data, flags, time; public IntPtr extra; }
+    [StructLayout(LayoutKind.Sequential)] struct INPUT64 { public int type, pad, dx, dy, data, flags, time, pad2; public IntPtr extra; }
+    [DllImport("user32.dll", EntryPoint = "SendInput")] static extern uint Send32(uint n, INPUT[] i, int size);
+    [DllImport("user32.dll", EntryPoint = "SendInput")] static extern uint Send64(uint n, INPUT64[] i, int size);
+    [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref Point p);
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Point p);
+    [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint f);
+    // Vraie souris : deplacement (0x8001 + 0x4000 = position absolue sur tous les ecrans) ou bouton.
+    public static void Mouse(int flags, Point p)
+    {
+        Rectangle v = SystemInformation.VirtualScreen; int x = 0, y = 0;
+        if ((flags & 1) != 0) { x = (int)Math.Ceiling((p.X - v.X) * 65536.0 / v.Width) + 1; y = (int)Math.Ceiling((p.Y - v.Y) * 65536.0 / v.Height) + 1; }
+        if (IntPtr.Size == 8) { INPUT64 i = new INPUT64(); i.dx = x; i.dy = y; i.flags = flags; Send64(1, new INPUT64[] { i }, Marshal.SizeOf(typeof(INPUT64))); }
+        else { INPUT i = new INPUT(); i.dx = x; i.dy = y; i.flags = flags; Send32(1, new INPUT[] { i }, Marshal.SizeOf(typeof(INPUT))); }
+    }
+    public const int Move = 0xC001;
     [DllImport("dwmapi.dll")] public static extern int DwmRegisterThumbnail(IntPtr dst, IntPtr src, out IntPtr t);
     [DllImport("dwmapi.dll")] public static extern int DwmUnregisterThumbnail(IntPtr t);
     [DllImport("dwmapi.dll")] public static extern int DwmUpdateThumbnailProperties(IntPtr t, ref THUMB p);
@@ -86,6 +102,7 @@ class Config
 {
     public string Path = "", Args = "";
     public int Delay = 5;
+    public bool Farm = false; public bool[] FarmOn = new bool[Max]; public double FarmScale = 0; // auto-farm : bouton affiche, box cochees, echelle du bouton trouvee la derniere fois
     public bool AutoRestart = true, Sounds = true, Alerts = true, AutoUpdate = true, Configured = false; // Configured : premiere configuration validee
     public const int Max = 12;
     public string Win = ""; // place de L2 Hub : x,y,largeur,hauteur,agrandi
@@ -94,7 +111,7 @@ class Config
     public int Rows { get { return RowsFor(Count, Cols); } }
     public static int RowsFor(int n, int cols) { return (n + cols - 1) / cols; }
     public string[] Names = new string[Max];
-    public Config() { for (int i = 0; i < Max; i++) Names[i] = "Box " + (i + 1); }
+    public Config() { for (int i = 0; i < Max; i++) { Names[i] = "Box " + (i + 1); FarmOn[i] = true; } }
 
     static string FileName
     {
@@ -118,6 +135,9 @@ class Config
                 if (k == "path") c.Path = v;
                 else if (k == "args") c.Args = v;
                 else if (k == "win") c.Win = v;
+                else if (k == "farm") c.Farm = v == "1";
+                else if (k == "farmbox") { for (int j = 0; j < Max && j < v.Length; j++) c.FarmOn[j] = v[j] == '1'; }
+                else if (k == "farmscale") { int q; if (int.TryParse(v, out q) && q >= 80 && q <= 200) c.FarmScale = q / 100.0; }
                 else if (k == "configured") c.Configured = v == "1";
                 else if (k == "autorestart") c.AutoRestart = v == "1";
                 else if (k == "sounds") c.Sounds = v == "1";
@@ -144,6 +164,7 @@ class Config
         List<string> l = new List<string>();
         l.Add("path=" + Path); l.Add("args=" + Args); l.Add("win=" + Win); l.Add("delay=" + Delay); l.Add("count=" + Count); l.Add("cols=" + Cols); l.Add("bar=" + Bar);
         l.Add("configured=" + (Configured ? "1" : "0")); l.Add("autorestart=" + (AutoRestart ? "1" : "0")); l.Add("sounds=" + (Sounds ? "1" : "0")); l.Add("alerts=" + (Alerts ? "1" : "0")); l.Add("autoupdate=" + (AutoUpdate ? "1" : "0"));
+        string on = ""; foreach (bool f in FarmOn) on += f ? "1" : "0"; l.Add("farm=" + (Farm ? "1" : "0")); l.Add("farmbox=" + on); l.Add("farmscale=" + (int)Math.Round(FarmScale * 100));
         for (int i = 0; i < Names.Length; i++) l.Add("name" + i + "=" + Names[i]);
         try { File.WriteAllLines(FileName, l.ToArray()); } catch (Exception) { }
     }
@@ -243,6 +264,7 @@ class Box
     public string Alert; public DateTime AlertAt, Touched, Alive, ConnSince, LastConn, HungSince; public bool Hung, Restart, Extra, Crashed, Adopted, Asked; // Asked : fermeture demandee dans L2 Hub, memorisee jusqu'a la fin du processus // Extra : box ponctuelle, sa case disparait a la fermeture
     public bool Detached, Full; public Rectangle Spot; public int Style; // sortie de L2 Hub : vraie fenetre, ailleurs a l'ecran
     public Size Play; // taille du jeu
+    public FarmHit Hit; public bool Farming, NoFarm; // auto-farm : place du bouton dans la fenetre, en marche, bouton introuvable au dernier essai
     public DateTime RelaunchAt = DateTime.MaxValue; public readonly List<DateTime> Crashes = new List<DateTime>();
     public bool Ready { get { return Hwnd != IntPtr.Zero && Native.IsWindow(Hwnd); } }
 }
@@ -326,14 +348,15 @@ class SlotPanel : Canvas
         using (StringFormat sf = new StringFormat(StringFormatFlags.NoWrap))
         using (SolidBrush b = new SolidBrush(act ? Ui.Light : Ui.Parchment))
         {
+            if (Box.Farming) { FarmButton.Swords(g, Width - Ui.S(54), cy, Ui.S(9)); using (Pen p = new Pen(FarmButton.Green, 2 * Ui.Scale)) g.DrawEllipse(p, Width - Ui.S(65), cy - Ui.S(11), Ui.S(22), Ui.S(22)); }
             sf.Trimming = StringTrimming.EllipsisCharacter; g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias; float h = f.GetHeight(g);
-            g.DrawString(Main.Cfg.Names[Box.Index] + (Box.Detached ? "  (détachée)" : ""), f, b, new RectangleF(Ui.S(46), cy - h / 2, Math.Max(1, Width - Ui.S(46 + 44)), h + 2), sf);
+            g.DrawString(Main.Cfg.Names[Box.Index] + (Box.Detached ? "  (détachée)" : ""), f, b, new RectangleF(Ui.S(46), cy - h / 2, Math.Max(1, Width - Ui.S(46 + (Box.Farming ? 72 : 44))), h + 2), sf);
         }
         using (SolidBrush b = new SolidBrush(hot ? Ui.Light : Ui.Muted)) for (int i = 0; i < 3; i++) g.FillEllipse(b, Width - Ui.S(33) + i * Ui.S(7), cy - Ui.S(2), Ui.S(4), Ui.S(4));
     }
 }
 
-class MainForm : Form
+partial class MainForm : Form
 {
     public Config Cfg = Config.Load();
     public Box Active;
@@ -371,6 +394,7 @@ class MainForm : Form
         back = AddButton("Retour à la grille", false, delegate { ShowGrid(); }); back.Enabled = false;
         AddButton("Réglages", false, delegate { Settings(); });
         AddButton("Tout fermer", false, delegate { if (AnyAlive() && Confirm("Fermer toutes les box ?")) { queue.Clear(); foreach (Box b in boxes) CloseBox(b); } });
+        farm = new FarmButton(); farm.Visible = false; farm.Go += delegate { FarmClick(); }; farm.Setup += delegate { FarmBoxes(); }; bar.Controls.Add(farm);
         bar.Resize += delegate { RefreshTabs(); };
         bar.MouseClick += delegate(object o, MouseEventArgs e)
         {
@@ -434,6 +458,9 @@ class MainForm : Form
             else if (b == plus) { b.Width = S(38); b.Location = new Point(S(130), y - b.Height - S(8)); } // a cote de Tout lancer
             else { b.Width = b == buttons[0] ? S(114) : S(158); b.Location = new Point(S(10), y); y += b.Height + S(8); }
         }
+        farm.Visible = Cfg.Farm;
+        if (Cfg.Farm && side < 2) { farm.Location = new Point(x + S(2), (BarSize(side) - farm.Height) / 2); x = farm.Right + S(8); }
+        else if (Cfg.Farm) { farm.Location = new Point((BarSize(side) - farm.Width) / 2 + S(6), y); y = farm.Bottom + S(6); }
         bar.Left0 = side < 2 ? x : y + S(6);
         Toast.Inset = new Size(side == 3 ? BarSize(3) + S(16) : S(16), side == 0 ? S(118) : S(44));
         bar.Invalidate(); RefreshTabs();
@@ -608,7 +635,7 @@ class MainForm : Form
             if (b.Hwnd == IntPtr.Zero) FindWindow(b);
             if (b.Ready) { n++; UpdateThumb(b); }
         }
-        Watch(); RefreshTabs(); string bad = "";
+        Watch(); RefreshTabs(); FarmTick(); string bad = "";
         foreach (Box b in boxes) if (b.Alert != null) bad = Cfg.Names[b.Index] + " : " + b.Alert.ToLower();
         List<int> st = new List<int>(); foreach (Box b in boxes) if (InUse(b)) st.Add(b.Alert != null ? 3 : b.Ready ? 2 : Busy(b) ? 1 : 0);
         bar.SetState(st.ToArray(), bad.Length > 0 ? bad : n == 0 && queue.Count == 0 ? "" : n + " / " + st.Count + " en jeu" + (queue.Count > 0 ? ", " + queue.Count + " en attente" : ""));
@@ -816,7 +843,7 @@ class MainForm : Form
     void DropWindow(Box b)
     {
         if (b.Thumb != IntPtr.Zero) Native.DwmUnregisterThumbnail(b.Thumb);
-        b.Thumb = b.Hwnd = b.Candidate = IntPtr.Zero;
+        b.Thumb = b.Hwnd = b.Candidate = IntPtr.Zero; b.Hit = null; b.Farming = b.NoFarm = false;
         if (Active == b)
         {
             Active = null; if (!grid) ShowGrid();
@@ -931,7 +958,7 @@ class MainForm : Form
     {
         if (exiting) return;
         Box b = ByHwnd(h);
-        if (b == null || b.Detached || minimized) return;
+        if (b == null || b.Detached || minimized || farming) return;
         if (grid || b != Active) { if (Settled(b)) SwitchTo(b); else FixZ(false); }
         else FixZ(false);
     }
@@ -1066,7 +1093,7 @@ class MainForm : Form
     void Settings()
     {
         bool first = !Cfg.Configured; int y = first ? 62 : 12;
-        using (GDialog f = new GDialog(first ? "Bienvenue" : "Réglages", 720, y + (first ? 556 : 622)))
+        using (GDialog f = new GDialog(first ? "Bienvenue" : "Réglages", 720, y + (first ? 556 : 654)))
         {
             if (first) f.Text0("Indique où se trouve ton jeu et règle le logiciel à ta façon.\nCette fenêtre ne s'affichera plus : tout reste modifiable avec le bouton « Réglages ».", 24, 10, 672, 44, Ui.Muted);
             string[] labels = { "Fichier L2.exe (dossier system)", "Arguments (facultatif)", "Délai entre 2 lancements", "Nombre de box", "Nombre de lignes", "Box par ligne", "Position de la barre" };
@@ -1110,13 +1137,14 @@ class MainForm : Form
                 for (int i = 0; i < N; i++) names[i].Parent.Visible = i < count; for (int i = 0; i < 4; i++) { at[i].Primary = i == side; at[i].Invalidate(); } pre.Invalidate();
             };
             show();
-            f.Text0("Version " + BuildInfo.Version, first ? 24 : 206, y + (first ? 516 : 582), 160, 24, Ui.Muted);
+            f.Text0("Version " + BuildInfo.Version, first ? 24 : 206, y + (first ? 516 : 614), 160, 24, Ui.Muted);
             GCheck au = new GCheck("Chercher les mises à jour au démarrage"); au.Checked = Cfg.AutoUpdate; if (!first) f.Put(au, 24, y + 496, 320, 28);
             GCheck al = new GCheck("Me prévenir si une box se ferme ou se déconnecte"); al.Checked = Cfg.Alerts; if (!first) f.Put(al, 352, y + 496, 350, 28);
             GCheck so = new GCheck("Son des alertes"); so.Checked = Cfg.Sounds; if (!first) f.Put(so, 352, y + 528, 350, 28);
             GCheck ar = new GCheck("Relancer toute seule une box qui plante"); ar.Checked = Cfg.AutoRestart; if (!first) f.Put(ar, 24, y + 528, 320, 28);
+            GCheck fa = new GCheck("Bouton d'auto-farm pour toutes les box (si ton serveur l'autorise)"); fa.Checked = Cfg.Farm; if (!first) f.Put(fa, 24, y + 560, 660, 28);
             bool check = false;
-            if (!first) { GButton chk = f.Btn("Vérifier maintenant", false, 24, y + 574, 170); chk.Click += delegate { check = true; f.DialogResult = DialogResult.OK; }; }
+            if (!first) { GButton chk = f.Btn("Vérifier maintenant", false, 24, y + 606, 170); chk.Click += delegate { check = true; f.DialogResult = DialogResult.OK; }; }
             f.Buttons(first ? "Commencer" : "Enregistrer", first ? "Plus tard" : "Annuler"); f.ActiveControl = path;
             if (first)
                 f.FormClosing += delegate(object o, FormClosingEventArgs e)
@@ -1126,7 +1154,7 @@ class MainForm : Form
                 };
             if (f.ShowDialog(this) != DialogResult.OK) return;
             Cfg.Configured = true; Cfg.Count = count; Cfg.Cols = cols; Cfg.Bar = side; foreach (Box b in boxes) b.Extra = b.Index >= count && (Busy(b) || b.Alert != null); // une box ouverte en trop reste, le temps de la partie
-            Cfg.Path = path.Text.Trim().Trim('"'); Cfg.Args = args.Text.Trim(); Cfg.Delay = sec(); Cfg.AutoUpdate = au.Checked; Cfg.Alerts = al.Checked; Cfg.Sounds = so.Checked; Cfg.AutoRestart = ar.Checked;
+            Cfg.Path = path.Text.Trim().Trim('"'); Cfg.Args = args.Text.Trim(); Cfg.Delay = sec(); Cfg.AutoUpdate = au.Checked; Cfg.Alerts = al.Checked; Cfg.Sounds = so.Checked; Cfg.AutoRestart = ar.Checked; Cfg.Farm = fa.Checked;
             if (!Cfg.Alerts) foreach (Box b in boxes) ClearAlert(b);
             for (int i = 0; i < N; i++) if (names[i].Text.Trim().Length > 0) Cfg.Names[i] = names[i].Text.Trim();
             Cfg.Save();
