@@ -84,9 +84,10 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\L2 Hub.lnk"
   Delete "$DESKTOP\L2 Hub.lnk"
   DeleteRegKey HKLM "${KEY}"
-  MessageBox MB_YESNO "Supprimer aussi tes réglages (chemin du jeu, noms des box) ?" /SD IDNO IDNO keep
+  MessageBox MB_YESNO "Supprimer aussi tes réglages (chemin du jeu, noms des box, comptes enregistrés) ?" /SD IDNO IDNO keep
   SetShellVarContext current
   Delete "$APPDATA\L2Hub\config.ini"
+  Delete "$APPDATA\L2Hub\comptes.dat"
   RMDir "$APPDATA\L2Hub"
   keep:
 SectionEnd

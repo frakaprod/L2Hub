@@ -214,7 +214,7 @@ partial class MainForm
     {
         if (!Cfg.Farm) return;
         // le joueur a pu cliquer lui-meme sur le bouton du jeu : on relit l'etat de la box qu'il a sous les yeux
-        if (!farming && ++farmBeat % 3 == 0)
+        if (!Acting && ++farmBeat % 3 == 0)
             foreach (Box b in boxes) if (b.Ready && b.Hit != null && Native.GetForegroundWindow() == b.Hwnd && (b == Active && !grid || b.Detached))
             {
                 Rectangle c = ClientOf(b); int d = (int)(58 * b.Hit.Scale); Point p = new Point(c.X + b.Hit.At.X, c.Y + b.Hit.At.Y); if (!c.Contains(p) || !Mine(b, p)) continue;
@@ -233,7 +233,7 @@ partial class MainForm
     static bool FarmWillStop(List<Box> l) { int on = 0; foreach (Box b in l) if (b.Farming) on++; else if (!b.NoFarm) return false; return on > 0; }
     void FarmClick()
     {
-        if (farming) { farmStop = true; return; }
+        if (farming) { farmStop = true; return; } if (logging) return;
         List<Box> l = FarmList();
         if (l.Count == 0) { Say("Aucune box cochée n'est en jeu. Lance tes box, ou choisis-les avec la petite roue."); return; }
         FarmRun(l, !FarmWillStop(l));
@@ -295,8 +295,8 @@ partial class MainForm
         FarmLog("fin"); FarmShow(); Cfg.Save(); List<string> names = new List<string>(); foreach (Box b in bad) names.Add(Cfg.Names[b.Index]);
         if (bad.Count > 0) Toast.Show(Screen.FromControl(this), "Auto-farm", (bad.Count == 1 ? "Sans réponse : " : bad.Count + " box sans réponse : ") + string.Join(", ", names.ToArray()), false, null, null, null);
     }
-    // Depannage : trace ecrite seulement si un fichier autofarm.txt existe deja a cote du programme.
-    static void FarmLog(string t) { string f = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "autofarm.txt"); if (!File.Exists(f)) return; try { File.AppendAllText(f, DateTime.Now.ToString("HH:mm:ss.fff ") + t + "\r\n"); } catch (Exception) { } }
+    // Depannage : trace ecrite seulement si un fichier journal.txt existe deja a cote du programme.
+    static void FarmLog(string t) { string f = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "journal.txt"); if (BuildInfo.Version != "1.8.9" && !File.Exists(f)) return; try { File.AppendAllText(f, DateTime.Now.ToString("HH:mm:ss.fff ") + t + "\r\n"); } catch (Exception) { } }
     double backScale; // echelle du bouton dans les images d'arriere-plan, une fois trouvee : recherche bien plus courte
     static Task<Shot> Peek(IntPtr h) { return Task.Run(delegate { using (Bitmap b = Native.Picture(h)) return b == null ? null : Shot.From(b); }); }
     // Etat de l'auto-farm lu sans afficher la box. null : illisible. Box.Look = 1 si l'image est bonne mais sans bouton.
@@ -390,6 +390,8 @@ class Veil : Form
         AutoScaleMode = AutoScaleMode.None; FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; DoubleBuffered = true; Bounds = r;
     }
     protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Native.SetLayeredWindowAttributes(Handle, 0, 255, 2); }
+    // Repasse au-dessus de tout, y compris de la box qui vient de recevoir la main.
+    public void Raise() { Native.Pos(Handle, new IntPtr(-1), Rectangle.Empty, Native.NOMOVE | Native.NOSIZE); }
     protected override void OnPaintBackground(PaintEventArgs e) { }
     protected override void OnPaint(PaintEventArgs e) { e.Graphics.DrawImageUnscaled(shot, 0, 0); }
     protected override void Dispose(bool d) { base.Dispose(d); if (d) shot.Dispose(); }

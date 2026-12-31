@@ -74,6 +74,27 @@ static class Native
         else { INPUT i = new INPUT(); i.dx = x; i.dy = y; i.flags = flags; Send32(1, new INPUT[] { i }, Marshal.SizeOf(typeof(INPUT))); }
     }
     public const int Move = 0xC001;
+    [DllImport("user32.dll")] public static extern bool BlockInput(bool on);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern short VkKeyScanEx(char c, IntPtr layout);
+    [DllImport("user32.dll")] static extern uint MapVirtualKeyEx(uint code, uint type, IntPtr layout);
+    [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint thread);
+    static void Raw(int vk, int scan, int flags)
+    {
+        int k = vk | scan << 16; // meme disposition memoire que KEYBDINPUT
+        if (IntPtr.Size == 8) { INPUT64 i = new INPUT64(); i.type = 1; i.dx = k; i.dy = flags; Send64(1, new INPUT64[] { i }, Marshal.SizeOf(typeof(INPUT64))); }
+        else { INPUT i = new INPUT(); i.type = 1; i.dx = k; i.dy = flags; Send32(1, new INPUT[] { i }, Marshal.SizeOf(typeof(INPUT))); }
+    }
+    static IntPtr LayoutOf(IntPtr h) { uint p; return GetKeyboardLayout(GetWindowThreadProcessId(h, out p)); }
+    public static void TypeChar(char c) { Raw(0, c, 4); Raw(0, c, 6); } // caractere direct, independant de la disposition du clavier
+    public static void Key(IntPtr h, int vk) { int s = (int)MapVirtualKeyEx((uint)vk, 0, LayoutOf(h)), e = vk == 0x23 ? 1 : 0; Raw(vk, s, e); Raw(vk, s, e | 2); }
+    public static void TypeKey(IntPtr h, char c)
+    {
+        IntPtr l = LayoutOf(h); short q = VkKeyScanEx(c, l); if (q == -1) { TypeChar(c); return; }
+        bool caps = Control.IsKeyLocked(Keys.CapsLock); if (caps) Key(h, 0x14); int[] mods = { 0x10, 0x11, 0x12 };
+        for (int i = 0; i < 3; i++) if ((q >> 8 & 1 << i) != 0) Raw(mods[i], (int)MapVirtualKeyEx((uint)mods[i], 0, l), 0);
+        Key(h, q & 0xFF); for (int i = 2; i >= 0; i--) if ((q >> 8 & 1 << i) != 0) Raw(mods[i], (int)MapVirtualKeyEx((uint)mods[i], 0, l), 2);
+        if (caps) Key(h, 0x14);
+    }
     [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint f);
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
     // Image d'une fenetre cachee derriere une autre (Windows 8.1 et plus). null si Windows ne la donne pas.
@@ -124,8 +145,8 @@ class Config
     public int Count = 6, Cols = 3; // nombre de box et de box par ligne ; le nombre de lignes en decoule
     public int Rows { get { return RowsFor(Count, Cols); } }
     public static int RowsFor(int n, int cols) { return (n + cols - 1) / cols; }
-    public string[] Names = new string[Max];
-    public Config() { for (int i = 0; i < Max; i++) { Names[i] = "Box " + (i + 1); FarmOn[i] = true; } }
+    public string[] Names = new string[Max], Acct = new string[Max]; // Acct : dernier compte choisi pour chaque box
+    public Config() { for (int i = 0; i < Max; i++) { Names[i] = "Box " + (i + 1); FarmOn[i] = true; Acct[i] = ""; } }
 
     static string FileName
     {
@@ -157,6 +178,7 @@ class Config
                 else if (k == "sounds") c.Sounds = v == "1";
                 else if (k == "alerts") c.Alerts = v == "1";
                 else if (k == "autoupdate") c.AutoUpdate = v == "1";
+                else if (k.StartsWith("acct") && int.TryParse(k.Substring(4), out n) && n >= 0 && n < Max) c.Acct[n] = v;
                 else if (k.StartsWith("name") && int.TryParse(k.Substring(4), out n) && n >= 0 && n < c.Names.Length) c.Names[n] = v;
                 else if (int.TryParse(v, out n))
                 {
@@ -179,7 +201,7 @@ class Config
         l.Add("path=" + Path); l.Add("args=" + Args); l.Add("win=" + Win); l.Add("delay=" + Delay); l.Add("count=" + Count); l.Add("cols=" + Cols); l.Add("bar=" + Bar);
         l.Add("configured=" + (Configured ? "1" : "0")); l.Add("autorestart=" + (AutoRestart ? "1" : "0")); l.Add("sounds=" + (Sounds ? "1" : "0")); l.Add("alerts=" + (Alerts ? "1" : "0")); l.Add("autoupdate=" + (AutoUpdate ? "1" : "0"));
         string on = ""; foreach (bool f in FarmOn) on += f ? "1" : "0"; l.Add("autofarm=" + (Farm ? "1" : "0")); l.Add("farmbox=" + on); l.Add("farmscale=" + (int)Math.Round(FarmScale * 100));
-        for (int i = 0; i < Names.Length; i++) l.Add("name" + i + "=" + Names[i]);
+        for (int i = 0; i < Names.Length; i++) { l.Add("name" + i + "=" + Names[i]); if (Acct[i].Length > 0) l.Add("acct" + i + "=" + Acct[i]); }
         try { File.WriteAllLines(FileName, l.ToArray()); } catch (Exception) { }
     }
 }
@@ -278,6 +300,7 @@ class Box
     public string Alert; public DateTime AlertAt, Touched, Alive, ConnSince, LastConn, HungSince; public bool Hung, Restart, Extra, Crashed, Adopted, Asked; // Asked : fermeture demandee dans L2 Hub, memorisee jusqu'a la fin du processus // Extra : box ponctuelle, sa case disparait a la fermeture
     public bool Detached, Full; public Rectangle Spot; public int Style; // sortie de L2 Hub : vraie fenetre, ailleurs a l'ecran
     public Size Play; // taille du jeu
+    public string Acct = ""; public int Step, Tries, Gone, Held; public bool Typed; public DateTime StepEnd, Scan, Clicked; // connexion automatique : 1 attend l'ecran de connexion, 2 identifiants envoyes, 3 conditions acceptees, 4 serveur choisi
     public FarmHit Hit, Back; public int Look; public bool Farming, NoFarm; // auto-farm : place du bouton dans la fenetre, en marche, bouton introuvable au dernier essai
     public DateTime RelaunchAt = DateTime.MaxValue; public readonly List<DateTime> Crashes = new List<DateTime>();
     public bool Ready { get { return Hwnd != IntPtr.Zero && Native.IsWindow(Hwnd); } }
@@ -364,7 +387,7 @@ class SlotPanel : Canvas
         {
             if (Box.Farming) { FarmButton.Swords(g, Width - Ui.S(54), cy, Ui.S(9)); using (Pen p = new Pen(FarmButton.Green, 2 * Ui.Scale)) g.DrawEllipse(p, Width - Ui.S(65), cy - Ui.S(11), Ui.S(22), Ui.S(22)); }
             sf.Trimming = StringTrimming.EllipsisCharacter; g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias; float h = f.GetHeight(g);
-            g.DrawString(Main.Cfg.Names[Box.Index] + (Box.Detached ? "  (détachée)" : ""), f, b, new RectangleF(Ui.S(46), cy - h / 2, Math.Max(1, Width - Ui.S(46 + (Box.Farming ? 72 : 44))), h + 2), sf);
+            g.DrawString(Main.Cfg.Names[Box.Index] + (Box.Detached ? "  (détachée)" : "") + Main.AccountTag(Box), f, b, new RectangleF(Ui.S(46), cy - h / 2, Math.Max(1, Width - Ui.S(46 + (Box.Farming ? 72 : 44))), h + 2), sf);
         }
         using (SolidBrush b = new SolidBrush(hot ? Ui.Light : Ui.Muted)) for (int i = 0; i < 3; i++) g.FillEllipse(b, Width - Ui.S(33) + i * Ui.S(7), cy - Ui.S(2), Ui.S(4), Ui.S(4));
     }
@@ -429,7 +452,7 @@ partial class MainForm : Form
             p.MouseClick += delegate(object o, MouseEventArgs e)
             {
                 if (dragging) return;
-                if (e.Button == MouseButtons.Left) { if (p.MenuArea.Contains(e.Location)) SlotMenu(b, p, new Point(p.Width - S(20), p.HeaderH)); else if (b.Ready) SwitchTo(b); else if (b.Proc == null) Enqueue(b); }
+                if (e.Button == MouseButtons.Left) { if (p.MenuArea.Contains(e.Location)) SlotMenu(b, p, new Point(p.Width - S(20), p.HeaderH)); else if (b.Ready) SwitchTo(b); else if (!Busy(b)) PickAccount(b, p, e.Location, delegate { Enqueue(b); }); }
                 else if (e.Button == MouseButtons.Right) SlotMenu(b, p, e.Location);
             };
             p.Arm(delegate { Relaunch(b); }, delegate { Dismiss(b); }); area.Controls.Add(p);
@@ -488,7 +511,7 @@ partial class MainForm : Form
     void OpenExtra()
     {
         if (!File.Exists(Cfg.Path)) { Settings(); if (!File.Exists(Cfg.Path)) return; }
-        foreach (Box b in boxes) if (!InUse(b)) { b.Extra = true; LayoutSlots(); Enqueue(b); return; }
+        foreach (Box b in boxes) if (!InUse(b)) { Box x = b; PickAccount(x, plus, new Point(0, plus.Height), delegate { x.Extra = true; LayoutSlots(); Enqueue(x); }); return; }
         Say("Tu as déjà " + N + " box, c'est le maximum.");
     }
     void TidyExtras()
@@ -607,7 +630,7 @@ partial class MainForm : Form
         {
             ProcessStartInfo si = new ProcessStartInfo(Cfg.Path, Cfg.Args);
             si.WorkingDirectory = Path.GetDirectoryName(Cfg.Path); si.UseShellExecute = false;
-            b.Started = b.Alive = DateTime.Now; b.Touched = DateTime.MinValue; b.Asked = b.Crashed = false; b.Adopted = false; b.Proc = Process.Start(si);
+            b.Started = b.Alive = DateTime.Now; b.Touched = DateTime.MinValue; b.Asked = b.Crashed = false; b.Adopted = false; BeginLogin(b); b.Proc = Process.Start(si);
         }
         catch (Exception ex)
         {
@@ -649,16 +672,16 @@ partial class MainForm : Form
             if (b.Hwnd == IntPtr.Zero) FindWindow(b);
             if (b.Ready) { n++; UpdateThumb(b); }
         }
-        Watch(); RefreshTabs(); FarmTick(); string bad = "";
+        Watch(); RefreshTabs(); FarmTick(); LoginTick(); string bad = "";
         foreach (Box b in boxes) if (b.Alert != null) bad = Cfg.Names[b.Index] + " : " + b.Alert.ToLower();
         List<int> st = new List<int>(); foreach (Box b in boxes) if (InUse(b)) st.Add(b.Alert != null ? 3 : b.Ready ? 2 : Busy(b) ? 1 : 0);
         bar.SetState(st.ToArray(), bad.Length > 0 ? bad : n == 0 && queue.Count == 0 ? "" : n + " / " + st.Count + " en jeu" + (queue.Count > 0 ? ", " + queue.Count + " en attente" : ""));
-        if (!moving && !minimized && !farming) { CheckRoom(); LayoutBoxes(); }
+        if (!moving && !minimized && !Acting) { CheckRoom(); LayoutBoxes(); }
         if (pending != null && ready && Enabled && grid && !minimized) { Updater u = pending; pending = null; BeginInvoke((MethodInvoker)delegate { ShowUpdate(u); }); }
         IntPtr fg = Native.GetForegroundWindow();
         Box fb = ByHwnd(fg);
-        if (!farming && grid && fb != null && !fb.Detached && !Settled(fb)) Native.SetForegroundWindow(Handle); // un client qui charge ne vole pas la main
-        if (Enabled && !minimized && !farming && (fb != null && !fb.Detached || fg == Handle)) FixZ(false);
+        if (!Acting && grid && fb != null && !fb.Detached && !Settled(fb)) Native.SetForegroundWindow(Handle); // un client qui charge ne vole pas la main
+        if (Enabled && !minimized && !Acting && (fb != null && !fb.Detached || fg == Handle)) FixZ(false);
         foreach (Box b in boxes) if (b.Detached && b.Ready && !Native.IsIconic(b.Hwnd)) { Native.RECT q; if (Native.GetWindowRect(b.Hwnd, out q)) b.Spot = Rectangle.FromLTRB(q.L, q.T, q.R, q.B); }
     }
     // ---------- Alertes ----------
@@ -864,7 +887,7 @@ partial class MainForm : Form
         }
         b.Slot.Invalidate();
     }
-    void Release(Box b) { DropWindow(b); b.Proc = null; b.KillAt = DateTime.MaxValue; b.Slot.Invalidate(); }
+    void Release(Box b) { DropWindow(b); b.Proc = null; b.Step = 0; b.Acct = ""; b.KillAt = DateTime.MaxValue; b.Slot.Invalidate(); }
 
     // L2 replace ses fenetres internes des que sa taille change. Chaque box garde donc sa taille (Box.Play) quand L2 Hub est reduit
     // ou rapetisse : seules les miniatures changent d'echelle. Elle n'est ajustee qu'a l'ouverture de la box, a la place dont dispose
@@ -972,11 +995,11 @@ partial class MainForm : Form
     {
         if (exiting) return;
         Box b = ByHwnd(h);
-        if (b == null || b.Detached || minimized || farming) return;
+        if (b == null || b.Detached || minimized || Acting) return;
         if (grid || b != Active) { if (Settled(b)) SwitchTo(b); else FixZ(false); }
         else FixZ(false);
     }
-    protected override void OnActivated(EventArgs e) { base.OnActivated(e); if (minimized || exiting || farming || boxes[N - 1] == null) return;
+    protected override void OnActivated(EventArgs e) { base.OnActivated(e); if (minimized || exiting || Acting || boxes[N - 1] == null) return;
         FixZ(true);
     }
     protected override void OnMove(EventArgs e) { base.OnMove(e); if (area != null && Size == sizeAtMove) LayoutBoxes(); }
@@ -1045,10 +1068,11 @@ partial class MainForm : Form
         t.dest.L = x; t.dest.T = y; t.dest.R = x + w; t.dest.B = y + h; t.opacity = 255; t.visible = show ? 1 : 0;
         Native.DwmUpdateThumbnailProperties(b.Thumb, ref t);
     }
+    static ContextMenuStrip NewMenu() { ContextMenuStrip m = new ContextMenuStrip(); m.Renderer = new ToolStripProfessionalRenderer(new MenuColors()); m.Font = Ui.Body; m.ForeColor = Ui.Parchment; m.ShowImageMargin = false; return m; }
     void SlotMenu(Box b, Control on, Point at)
     {
-        ContextMenuStrip m = new ContextMenuStrip(); m.Renderer = new ToolStripProfessionalRenderer(new MenuColors()); m.Font = Ui.Body; m.ForeColor = Ui.Parchment; m.ShowImageMargin = false;
-        if (b.Proc == null) m.Items.Add("Lancer", null, delegate { Enqueue(b); });
+        ContextMenuStrip m = NewMenu();
+        if (!Busy(b)) m.Items.Add("Lancer…", null, delegate { PickAccount(b, on, at, delegate { Enqueue(b); }); });
         if (b.Ready && !b.Detached)
         {
             Screen here = Screen.FromControl(this); Screen[] all = Screen.AllScreens;
@@ -1061,6 +1085,7 @@ partial class MainForm : Form
             if (b.Full) m.Items.Add("Remettre dans une fenêtre", null, delegate { Unfill(b); }); else if (!Screen.FromHandle(b.Hwnd).Equals(Screen.FromControl(this))) m.Items.Add("Remplir l'écran", null, delegate { FillScreen(b); });
         }
         if (b.Proc != null) m.Items.Add("Fermer cette box", null, delegate { if (Confirm("Fermer " + Cfg.Names[b.Index] + " ?")) CloseBox(b); });
+        m.Items.Add("Comptes…", null, delegate { Accounts(this); });
         m.Items.Add("Renommer…", null, delegate
         {
             using (GDialog f = new GDialog("Renommer", 380, 112))
@@ -1156,7 +1181,8 @@ partial class MainForm : Form
             GCheck al = new GCheck("Me prévenir si une box se ferme ou se déconnecte"); al.Checked = Cfg.Alerts; if (!first) f.Put(al, 352, y + 496, 350, 28);
             GCheck so = new GCheck("Son des alertes"); so.Checked = Cfg.Sounds; if (!first) f.Put(so, 352, y + 528, 350, 28);
             GCheck ar = new GCheck("Relancer toute seule une box qui plante"); ar.Checked = Cfg.AutoRestart; if (!first) f.Put(ar, 24, y + 528, 320, 28);
-            GCheck fa = new GCheck("Bouton d'auto-farm pour toutes les box"); fa.Checked = Cfg.Farm; if (!first) f.Put(fa, 24, y + 560, 660, 28);
+            GCheck fa = new GCheck("Bouton d'auto-farm pour toutes les box"); fa.Checked = Cfg.Farm; if (!first) f.Put(fa, 24, y + 560, 320, 28);
+            if (!first) { GButton ac = f.Btn("Comptes et connexion automatique…", false, 352, y + 558, 280); ac.Click += delegate { Accounts(f); }; }
             bool check = false;
             if (!first) { GButton chk = f.Btn("Vérifier maintenant", false, 24, y + 606, 170); chk.Click += delegate { check = true; f.DialogResult = DialogResult.OK; }; }
             f.Buttons(first ? "Commencer" : "Enregistrer", first ? "Plus tard" : "Annuler"); f.ActiveControl = path;
@@ -1225,7 +1251,7 @@ static class Program
         bool first;
         using (System.Threading.Mutex mx = new System.Threading.Mutex(true, "L2Hub-instance", out first))
         {
-            Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false); Ui.Init();
+            Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false); Ui.Init(); Vault.Load();
             if (!first) { Ui.Ask(null, "L2 Hub est déjà ouvert.", false); return; }
             Application.Run(new MainForm());
         }
