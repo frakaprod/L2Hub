@@ -1,4 +1,3 @@
-- Gestionnaire de mots de passe : clique sur une box éteinte, choisis ton compte, et L2 Hub se connecte tout seul jusqu'à la sélection du personnage. Tout se fait en arrière-plan, ta souris et ton clavier restent libres.
-- Tes comptes sont enregistrés sur ton PC, chiffrés par Windows. Chaque box retient le dernier compte utilisé, et « Tout lancer » les reprend.
-- L2 Hub s'adapte maintenant à l'affichage de ton PC, y compris si Windows agrandit les textes et les fenêtres, pour la connexion automatique comme pour l'auto-farm.
-- Si ton écran de connexion n'est pas reconnu, L2 Hub te propose de lui montrer les boutons. Il s'en souvient ensuite.
+- Connexion automatique plus fiable quand plusieurs box se lancent en même temps : si le jeu est encore figé ou ne reçoit pas la saisie, L2 Hub patiente et réessaie au lieu d'abandonner.
+- Message plus clair quand c'est le mot de passe enregistré qui pose problème.
+- Les espaces ajoutées par erreur en copiant un mot de passe sont retirées à l'enregistrement.

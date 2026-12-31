@@ -233,7 +233,7 @@ partial class MainForm
     static bool FarmWillStop(List<Box> l) { int on = 0; foreach (Box b in l) if (b.Farming) on++; else if (!b.NoFarm) return false; return on > 0; }
     void FarmClick()
     {
-        if (farming) { farmStop = true; return; }
+        if (farming) { farmStop = true; return; } if (nudging) return;
         List<Box> l = FarmList();
         if (l.Count == 0) { Say("Aucune box cochée n'est en jeu. Lance tes box, ou choisis-les avec la petite roue."); return; }
         FarmRun(l, !FarmWillStop(l));

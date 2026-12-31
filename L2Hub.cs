@@ -673,12 +673,12 @@ partial class MainForm : Form
         foreach (Box b in boxes) if (b.Alert != null) bad = Cfg.Names[b.Index] + " : " + b.Alert.ToLower();
         List<int> st = new List<int>(); foreach (Box b in boxes) if (InUse(b)) st.Add(b.Alert != null ? 3 : b.Ready ? 2 : Busy(b) ? 1 : 0);
         bar.SetState(st.ToArray(), bad.Length > 0 ? bad : n == 0 && queue.Count == 0 ? "" : n + " / " + st.Count + " en jeu" + (queue.Count > 0 ? ", " + queue.Count + " en attente" : ""));
-        if (!moving && !minimized && !farming) { CheckRoom(); LayoutBoxes(); }
+        if (!moving && !minimized && !farming && !nudging) { CheckRoom(); LayoutBoxes(); }
         if (pending != null && ready && Enabled && grid && !minimized) { Updater u = pending; pending = null; BeginInvoke((MethodInvoker)delegate { ShowUpdate(u); }); }
         IntPtr fg = Native.GetForegroundWindow();
         Box fb = ByHwnd(fg);
-        if (!farming && grid && fb != null && !fb.Detached && !Settled(fb)) Native.SetForegroundWindow(Handle); // un client qui charge ne vole pas la main
-        if (Enabled && !minimized && !farming && (fb != null && !fb.Detached || fg == Handle)) FixZ(false);
+        if (!farming && !nudging && grid && fb != null && !fb.Detached && !Settled(fb)) Native.SetForegroundWindow(Handle); // un client qui charge ne vole pas la main
+        if (Enabled && !minimized && !farming && !nudging && (fb != null && !fb.Detached || fg == Handle)) FixZ(false);
         foreach (Box b in boxes) if (b.Detached && b.Ready && !Native.IsIconic(b.Hwnd)) { Native.RECT q; if (Native.GetWindowRect(b.Hwnd, out q)) b.Spot = Rectangle.FromLTRB(q.L, q.T, q.R, q.B); }
     }
     // ---------- Alertes ----------
@@ -992,11 +992,11 @@ partial class MainForm : Form
     {
         if (exiting) return;
         Box b = ByHwnd(h);
-        if (b == null || b.Detached || minimized || farming) return;
+        if (b == null || b.Detached || minimized || farming || nudging) return;
         if (grid || b != Active) { if (Settled(b)) SwitchTo(b); else FixZ(false); }
         else FixZ(false);
     }
-    protected override void OnActivated(EventArgs e) { base.OnActivated(e); if (minimized || exiting || farming || boxes[N - 1] == null) return;
+    protected override void OnActivated(EventArgs e) { base.OnActivated(e); if (minimized || exiting || farming || nudging || boxes[N - 1] == null) return;
         FixZ(true);
     }
     protected override void OnMove(EventArgs e) { base.OnMove(e); if (area != null && Size == sizeAtMove) LayoutBoxes(); }

@@ -169,13 +169,14 @@ partial class MainForm
             f.Text0(old == null ? "Enregistré chiffré, lisible seulement depuis ta session sur ce PC." : "Laisse le mot de passe vide pour garder l'actuel.", 24, 106, 424, 24, Ui.Muted); f.Buttons(go ? "Se connecter" : "Enregistrer", "Annuler"); f.ActiveControl = old == null ? l : p;
             f.FormClosing += delegate(object o, FormClosingEventArgs e)
             {
-                if (f.DialogResult != DialogResult.OK) return; bool ok = l.Text.Trim().Length > 0 && (p.Text.Length > 0 || old != null);
+                if (f.DialogResult != DialogResult.OK) return; bool ok = l.Text.Trim().Length > 0 && (p.Text.Trim().Length > 0 || old != null);
                 if (!ok) { e.Cancel = true; Ui.Ask(f, "Il faut un login et un mot de passe.", false); }
             };
             if (f.ShowDialog(owner) != DialogResult.OK) return null;
+            // espaces retirees : un copier-coller en ajoute souvent une
             string login = l.Text.Trim(); Account r = a; foreach (Account x in Vault.All) if (x != a && string.Equals(x.Name, login, StringComparison.OrdinalIgnoreCase)) r = r ?? x;
             if (r == null) { r = new Account(); r.Id = Guid.NewGuid().ToString("N"); Vault.All.Add(r); }
-            r.Set(login, p.Text.Length > 0 ? p.Text : old[1]); p.Text = ""; if (!Vault.Save()) Ui.Ask(owner, "Impossible d'enregistrer les comptes.", false); return r;
+            string typed = p.Text.Trim(); r.Set(login, typed.Length > 0 ? typed : old[1]); p.Text = ""; if (!Vault.Save()) Ui.Ask(owner, "Impossible d'enregistrer les comptes.", false); return r;
         }
     }
     void Accounts(IWin32Window owner)
@@ -318,35 +319,64 @@ partial class MainForm
     async Task<int> InkOf(Box b, Sight v, int field, int want)
     {
         int last = -9, n = 0;
-        for (int i = 0; i < 22; i++)
+        for (int i = 0; i < (want == 0 ? 22 : 34); i++)
         {
             await Task.Delay(130); if (exiting || !b.Ready) return 0; Shot s = await Peek(b.Hwnd); if (s == null) continue; n = Ink(s, v, field);
             if (Math.Abs(n - last) <= 1 && (want == 0 || want > 0 == n > 3)) return n; last = n;
         }
         return n;
     }
-    async Task Erase(IntPtr h) { Native.PostKey(h, 0x23); for (int i = 0; i < 40; i++) { Native.PostKey(h, 8); if (i % 4 == 3) await Task.Delay(16); } }
-    async Task Write(IntPtr h, string t, int way) { foreach (char c in t) { if (way == 0) Native.PostChar(h, c); else Native.SendChar(h, c); await Task.Delay(25); } }
+    // Attend que le jeu reponde regulierement : quand plusieurs clients chargent, une box peut rester figee longtemps.
+    async Task Awake(IntPtr h) { int ok = 0; for (int i = 0; i < 300 && ok < 3 && !exiting && Native.IsWindow(h); i++) { bool up = await Task.Run(delegate { return Native.Responds(h); }); ok = up ? ok + 1 : 0; await Task.Delay(up ? 80 : 300); } }
+    async Task Erase(IntPtr h) { Native.PostKey(h, 0x23); for (int i = 0; i < 40; i++) { Native.PostKey(h, 8); if (i % 4 == 3) await Task.Delay(16); } await Awake(h); }
+    async Task Write(IntPtr h, string t, bool send) { foreach (char c in t) { if (send) Native.SendChar(h, c); else Native.PostChar(h, c); await Task.Delay(25); } await Awake(h); }
+    // Tant que rien n'est valide, recommencer est sans risque : le serveur n'a recu aucune tentative.
     async Task<string> TypeAccount(Box b, IntPtr h, Sight v)
     {
         Account a = Vault.Get(b.Acct); string[] who = a == null ? null : a.Open(); if (who == null) return "Compte illisible : saisis-le à nouveau";
-        const string Lost = "Connexion interrompue", No = "Saisie refusée : connecte-toi à la main"; int ink = 0;
+        string last = ""; int refused = 0; for (int t = 0; t < 8 && refused < 4; t++)
+        {
+            await Awake(h); if (exiting || !b.Ready || h != b.Hwnd) return "Connexion interrompue";
+            if (t == 1) { Native.PostKey(h, 9); await Task.Delay(150); } // aucun champ n'avait peut-etre le curseur
+            else if (t == 2) { Native.Post(h, 0x1C, 1, Point.Empty); Native.Post(h, 0x86, 1, Point.Empty); Native.Post(h, 0x06, 1, Point.Empty); Native.Post(h, 0x07, 0, Point.Empty); await Task.Delay(200); } // le jeu croit n'avoir jamais eu la main
+            else if (t == 4 || t == 6) await Nudge(b, h);
+            string bad = await TypeOnce(b, h, v, who, t == 3 || t == 5); if (bad == null) { await Awake(h); FarmLog(Cfg.Names[b.Index] + " : login et mot de passe ecrits, essai " + (t + 1)); Native.PostKey(h, 0x0D); return null; }
+            FarmLog(Cfg.Names[b.Index] + " : " + bad + ", essai " + (t + 1)); last = bad; if (bad.StartsWith("mot de passe")) refused++; await Task.Delay(t < 2 ? 700 : 2000);
+            Shot s = await Peek(h); if (s != null && Sight.Find(s, v.Name, v.Scale, false) == null) return "Connexion interrompue"; // l'ecran a change, le joueur a peut-etre pris la main
+        }
+        return last.StartsWith("mot de passe") ? "Mot de passe à vérifier : le jeu l'ignore" : "Le jeu n'a pas reçu la saisie : à toi !";
+    }
+    async Task<string> TypeOnce(Box b, IntPtr h, Sight v, string[] who, bool send)
+    {
         // un login deja affiche est efface, que le curseur soit dans ce champ ou dans l'autre
         for (int t = 0; t < 3 && await InkOf(b, v, 0, 0) > 3; t++) { if (t > 0) Native.PostKey(h, 9); await Erase(h); await InkOf(b, v, 0, -1); }
-        for (int t = 0; t < 4; t++)
+        await Write(h, who[0], send); int ink = await InkOf(b, v, 0, 1);
+        if (ink <= 3)
         {
-            await Write(h, who[0], t / 2); ink = await InkOf(b, v, 0, 1); if (h != b.Hwnd) return Lost; if (ink > 3) { FarmLog("  login ecrit, facon " + (t / 2 + 1)); break; }
-            if (await InkOf(b, v, 1, 0) > 3) { FarmLog("  curseur dans l'autre champ"); await Erase(h); Native.PostKey(h, 9); await Task.Delay(150); } else { FarmLog("  login : pas de texte, facon " + (t / 2 + 1)); t |= 1; }
+            if (await InkOf(b, v, 1, 0) <= 3) return "aucun texte recu";
+            await Erase(h); Native.PostKey(h, 9); await Task.Delay(150); await Write(h, who[0], send); if (await InkOf(b, v, 0, 1) <= 3) return "curseur dans l'autre champ"; // il etait dans le mot de passe
         }
-        if (ink <= 3) return No;
-        Native.PostKey(h, 9); await Task.Delay(200); if (await InkOf(b, v, 1, 0) > 3) { await Erase(h); await InkOf(b, v, 1, -1); }
-        ink = await InkOf(b, v, 0, 1); int way = 0; for (int i = 0; i < 2; i++)
-        {   // le premier caractere sert de controle : le reste n'est ecrit que s'il est arrive dans le champ masque
-            await Write(h, who[1].Substring(0, 1), i); int now = await InkOf(b, v, 0, 1), dot = await InkOf(b, v, 1, 0); if (h != b.Hwnd) return Lost;
-            if (Math.Abs(now - ink) > 2) { Native.PostKey(h, 8); FarmLog("  mot de passe : le curseur n'a pas change de champ"); return No; } if (dot > 2) { way = i; break; }
-            if (i == 1) { FarmLog("  mot de passe : pas de texte"); return No; }
+        Native.PostKey(h, 9); await Task.Delay(200); await Awake(h); if (await InkOf(b, v, 1, 0) > 3) { await Erase(h); await InkOf(b, v, 1, -1); }
+        // le premier caractere sert de controle : le reste n'est ecrit que s'il est arrive dans le champ masque
+        ink = await InkOf(b, v, 0, 1); await Write(h, who[1].Substring(0, 1), send); int now = 0, dot = 0; for (int i = 0; i < 5 && dot <= 2 && Math.Abs(now - ink) <= 2 || i == 0; i++) { now = await InkOf(b, v, 0, 1); dot = await InkOf(b, v, 1, 0); }
+        if (Math.Abs(now - ink) > 2) { Native.PostKey(h, 8); return "le curseur n'a pas change de champ"; } if (dot <= 2) return "mot de passe non recu";
+        await Write(h, who[1].Substring(1), send); return await InkOf(b, v, 1, who[1].Length > 1 ? 1 : 0) <= 2 ? "mot de passe non recu" : null;
+    }
+    // Dernier recours : donne la main a la box un court instant, sous une image figee, sans toucher a la souris.
+    bool nudging;
+    async Task Nudge(Box b, IntPtr h)
+    {
+        for (int i = 0; i < 100 && (farming || nudging || minimized || !Enabled); i++) await Task.Delay(200);
+        if (exiting || farming || nudging || minimized || !Enabled || !b.Ready || h != b.Hwnd) return;
+        nudging = true; IntPtr front = Native.GetForegroundWindow(); Veil veil = null; FarmLog(Cfg.Names[b.Index] + " : prise de main breve");
+        try
+        {
+            Rectangle z = Bounds; if (WindowState == FormWindowState.Maximized) z.Intersect(Screen.FromControl(this).Bounds); if (!b.Detached) z = Rectangle.Union(z, new Rectangle(area.PointToScreen(Point.Empty), b.Play)); z.Intersect(SystemInformation.VirtualScreen);
+            veil = new Veil(z); veil.Show(); veil.Update(); await Task.Delay(30); Native.SetForegroundWindow(h); await Task.Delay(180);
+            if (Native.GetForegroundWindow() == h && front != h) Native.SetForegroundWindow(Native.IsWindow(front) ? front : Handle);
+            if (!minimized && !exiting) FixZ(!grid); await Task.Delay(100);
         }
-        await Write(h, who[1].Substring(1), way); if (await InkOf(b, v, 1, who[1].Length > 1 ? 1 : 0) <= 2 || h != b.Hwnd) return No;
-        FarmLog("  mot de passe ecrit, validation"); Native.PostKey(h, 0x0D); return null;
+        catch (Exception x) { FarmLog(x.ToString()); }
+        if (veil != null) { veil.Close(); veil.Dispose(); } nudging = false;
     }
 }
