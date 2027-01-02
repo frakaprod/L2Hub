@@ -79,6 +79,18 @@ static class Native
     public static void PostKey(IntPtr h, int vk) { int l = 1 | (int)MapVirtualKey((uint)vk, 0) << 16; if (vk >= 0x23 && vk <= 0x28) l |= 1 << 24; PostMessage(h, 0x100, new IntPtr(vk), new IntPtr(l)); PostMessage(h, 0x101, new IntPtr(vk), new IntPtr(unchecked((int)0xC0000000) | l)); }
     public static void PostChar(IntPtr h, char c) { PostMessage(h, 0x102, new IntPtr(c), new IntPtr(1)); }
     public static void SendChar(IntPtr h, char c) { IntPtr r; SendMessageTimeout(h, 0x102, new IntPtr(c), new IntPtr(1), 2, 200, out r); }
+    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool on);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] static extern bool GetKeyboardState(byte[] s);
+    [DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] s);
+    // Relie un instant nos entrees a celles du jeu pour y marquer le bouton gauche comme enfonce. Toujours suivi de Hold(h, false).
+    public static bool Hold(IntPtr h, bool on)
+    {
+        uint p, t = GetWindowThreadProcessId(h, out p), me = GetCurrentThreadId(); if (t == 0 || on && !Responds(h)) return false;
+        if (!on) { Lift(); AttachThreadInput(me, t, false); return true; }
+        if (!AttachThreadInput(me, t, true)) return false; byte[] k = new byte[256]; GetKeyboardState(k); k[1] |= 0x80; SetKeyboardState(k); return true;
+    }
+    public static void Lift() { byte[] k = new byte[256]; GetKeyboardState(k); k[1] &= 0x7F; SetKeyboardState(k); }
     public static void SendMouse(IntPtr h, uint m, int w, Point p) { IntPtr r; SendMessageTimeout(h, m, new IntPtr(w), new IntPtr(p.Y << 16 | p.X & 0xFFFF), 2, 300, out r); }
     public static void Post(IntPtr h, uint m, int w, Point p) { PostMessage(h, m, new IntPtr(w), new IntPtr(p.Y << 16 | p.X & 0xFFFF)); }
     [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint f);
@@ -168,7 +180,7 @@ class Config
                 else if (k == "autofarm") c.Farm = v == "1";
                 else if (k == "farmbox") { for (int j = 0; j < Max && j < v.Length; j++) c.FarmOn[j] = v[j] == '1'; }
                 else if (k == "display") c.Display = v;
-                else if (k == "persofacon") { int q; if (int.TryParse(v, out q) && q >= 0 && q <= 10) c.PersoWay = q; }
+                else if (k == "persochoix") { int q; if (int.TryParse(v, out q) && q >= 0 && q <= 8) c.PersoWay = q; }
                 else if (k == "loginok") c.LoginOk = v == "1";
                 else if (k == "zoom") { int q; if (int.TryParse(v, out q) && q >= 60 && q <= 400) c.Zoom = q / 100.0; }
                 else if (k == "farmscale") { int q; if (int.TryParse(v, out q) && q >= 80 && q <= 200) c.FarmScale = q / 100.0; }
@@ -199,7 +211,7 @@ class Config
         List<string> l = new List<string>();
         l.Add("path=" + Path); l.Add("args=" + Args); l.Add("win=" + Win); l.Add("delay=" + Delay); l.Add("count=" + Count); l.Add("cols=" + Cols); l.Add("bar=" + Bar);
         l.Add("configured=" + (Configured ? "1" : "0")); l.Add("autorestart=" + (AutoRestart ? "1" : "0")); l.Add("sounds=" + (Sounds ? "1" : "0")); l.Add("alerts=" + (Alerts ? "1" : "0")); l.Add("autoupdate=" + (AutoUpdate ? "1" : "0"));
-        string on = ""; foreach (bool f in FarmOn) on += f ? "1" : "0"; l.Add("autofarm=" + (Farm ? "1" : "0")); l.Add("farmbox=" + on); l.Add("display=" + Display); l.Add("persofacon=" + PersoWay); l.Add("loginok=" + (LoginOk ? "1" : "0")); l.Add("zoom=" + (int)Math.Round(Zoom * 100)); l.Add("farmscale=" + (int)Math.Round(FarmScale * 100));
+        string on = ""; foreach (bool f in FarmOn) on += f ? "1" : "0"; l.Add("autofarm=" + (Farm ? "1" : "0")); l.Add("farmbox=" + on); l.Add("display=" + Display); l.Add("persochoix=" + PersoWay); l.Add("loginok=" + (LoginOk ? "1" : "0")); l.Add("zoom=" + (int)Math.Round(Zoom * 100)); l.Add("farmscale=" + (int)Math.Round(FarmScale * 100));
         for (int i = 0; i < Names.Length; i++) { l.Add("name" + i + "=" + Names[i]); if (Acct[i].Length > 0) l.Add("acct" + i + "=" + Acct[i]); }
         try { File.WriteAllLines(FileName, l.ToArray()); } catch (Exception) { }
     }

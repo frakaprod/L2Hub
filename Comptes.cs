@@ -203,7 +203,7 @@ partial class MainForm
     }
 
     // ---------- Connexion ----------
-    public string AccountTag(Box b) { Account a = b.Proc == null ? null : Vault.Get(b.Acct); if (a == null) return ""; return b.Step > 0 ? "   connexion…" : string.Equals(a.Name, Cfg.Names[b.Index], StringComparison.OrdinalIgnoreCase) ? "" : "   " + a.Name; }
+    public string AccountTag(Box b) { Account a = b.Proc == null ? null : Vault.Get(b.Acct); if (a == null) return ""; return b.Step == 5 ? "   choix du perso…" : b.Step > 0 ? "   connexion…" : string.Equals(a.Name, Cfg.Names[b.Index], StringComparison.OrdinalIgnoreCase) ? "" : "   " + a.Name; }
     void BeginLogin(Box b)
     {
         b.Acct = ""; b.Step = 0; Account a = Vault.Get(Cfg.Acct[b.Index]); if (a == null) return;
@@ -366,7 +366,8 @@ partial class MainForm
     }
     // Dernier recours : donne la main a la box un court instant, sous une image figee, sans toucher a la souris.
     bool nudging;
-    async Task Nudge(Box b, IntPtr h)
+    Task Nudge(Box b, IntPtr h) { return InFront(b, h, null); }
+    async Task InFront(Box b, IntPtr h, Func<Task> act)
     {
         for (int i = 0; i < 100 && (farming || nudging || minimized || !Enabled); i++) await Task.Delay(200);
         if (exiting || farming || nudging || minimized || !Enabled || !b.Ready || h != b.Hwnd) return;
@@ -374,7 +375,7 @@ partial class MainForm
         try
         {
             Rectangle z = Bounds; if (WindowState == FormWindowState.Maximized) z.Intersect(Screen.FromControl(this).Bounds); if (!b.Detached) z = Rectangle.Union(z, new Rectangle(area.PointToScreen(Point.Empty), b.Play)); z.Intersect(SystemInformation.VirtualScreen);
-            veil = new Veil(z); veil.Show(); veil.Update(); await Task.Delay(30); Native.SetForegroundWindow(h); await Task.Delay(180);
+            veil = new Veil(z); veil.Show(); veil.Update(); await Task.Delay(30); Native.SetForegroundWindow(h); await Task.Delay(180); if (act != null) { await Task.Delay(120); if (Native.GetForegroundWindow() == h) await act(); else FarmLog("  la box n'a pas pris la main"); }
             if (Native.GetForegroundWindow() == h && front != h) Native.SetForegroundWindow(Native.IsWindow(front) ? front : Handle);
             if (!minimized && !exiting) FixZ(!grid); await Task.Delay(100);
         }

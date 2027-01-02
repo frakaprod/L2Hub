@@ -190,7 +190,7 @@ partial class MainForm
         FarmLog(who + " : pseudo au centre, rang " + s.Who + " (" + s.Marks.Trim() + "), voulu " + p.Row); int from = Cfg.PersoWay; bool touched = false;
         for (int t = -1; t < Ways && !Picked(s, p.Row, touched); t++)
         {
-            int way = t < 0 ? from : Order[t]; if (way < 0 || t >= 0 && way == from) continue; touched = true;
+            int way = t < 0 ? from : t; if (way < 0 || t >= 0 && way == from) continue; touched = true;
             s = await Select(b, h, p.Row, s, way); if (exiting || h != b.Hwnd || b.Step != 5) return; if (s == null) { FarmLog(who + " : l'ecran a change"); EndLogin(b, null); return; }
             bool ok = Picked(s, p.Row, true); FarmLog(who + " : selection, facon " + (way + 1) + (ok ? " ok" : " sans effet") + " (" + s.Marks.Trim() + ")"); if (ok && way != from) { Cfg.PersoWay = way; Cfg.Save(); }
         }
@@ -204,24 +204,35 @@ partial class MainForm
     }
     // Le bon perso est-il vraiment selectionne ? Le pseudo du centre fait foi. S'il est illisible, on n'accepte que la selection d'origine du jeu, jamais le resultat d'un clic.
     static bool Picked(Seen s, int row, bool touched) { return s.Who >= 0 ? s.Who == row && (s.Lit == row || s.Lit < 0) : !touched && s.Lit == row; }
-    const int Ways = 11; static readonly int[] Order = { 0, 1, 7, 8, 9, 10, 2, 3, 4, 5, 6 }; // clics maintenus, fleches, puis les variantes
-    // Facons de selectionner une banniere sans la souris du joueur. Rend l'ecran obtenu, ou null s'il a disparu.
+    const int Ways = 9;
+    // Facons de selectionner une banniere. La souris du joueur n'est jamais deplacee : le jeu suit la position donnee par message, mais n'accepte l'appui que dans certaines conditions.
+    // 1 et 2 : en arriere-plan, bouton marque comme enfonce dans l'etat clavier du jeu. 3 a 6 : box active un court instant, sous une image figee. 7 a 9 : variantes.
+    // Rend l'ecran obtenu, ou null s'il a disparu.
     async Task<Seen> Select(Box b, IntPtr h, int row, Seen s, int way)
     {
-        Point c = Roster.Spot(s.W, s.Top, row), away = new Point(s.W / 2, s.H / 3); double z = Cfg.Zoom > 1.01 ? Cfg.Zoom : 1; c = new Point((int)(c.X * z), (int)(c.Y * z)); away = new Point((int)(away.X * z), (int)(away.Y * z));
-        if (way >= 7)
+        Point c = Roster.Spot(s.W, s.Top, row), away = new Point(s.W / 2, s.H / 3); double z = Cfg.Zoom > 1.01 ? Cfg.Zoom : 1; c = new Point((int)(c.X * z), (int)(c.Y * z)); away = new Point((int)(away.X * z), (int)(away.Y * z)); int had = s.Who;
+        if (way == 0) await Press(h, c, away, 300, false, true, false);
+        else if (way == 1) { Wake(h); await Task.Delay(200); await Press(h, c, away, 300, false, true, false); }
+        else if (way == 2) await InFront(b, h, delegate { return Press(h, c, away, 200, false, false, false); });
+        else if (way == 3) await InFront(b, h, delegate { return Press(h, c, away, 250, false, true, false); });
+        else if (way == 4) await InFront(b, h, delegate { return Press(h, c, away, 150, true, true, true); });
+        else if (way == 5) await InFront(b, h, async delegate { int dir = row > had ? 0x28 : 0x26; for (int i = 0; i < Math.Abs(row - had); i++) { Native.PostKey(h, dir); await Task.Delay(200); } });
+        else if (way == 6) await Press(h, c, away, 300, true, false, false);
+        else if (way == 7) await Press(h, c, away, 150, false, true, true);
+        else { Wake(h); await Task.Delay(200); await Press(h, c, away, 200, true, false, true); }
+        s = await Settle(h, row, had); await Keep(b, h, "essai " + (way + 1)); return s;
+    }
+    static void Wake(IntPtr h) { Native.Post(h, 0x1C, 1, Point.Empty); Native.Post(h, 0x86, 1, Point.Empty); Native.Post(h, 0x06, 1, Point.Empty); Native.Post(h, 0x07, 0, Point.Empty); }
+    // held : l'etat du bouton est aussi inscrit dans la file d'entree du jeu. twice : double clic.
+    async Task Press(IntPtr h, Point c, Point away, int hold, bool send, bool held, bool twice)
+    {
+        MouseMsg(h, 0x200, 0, new Point(c.X - 6, c.Y), send); await Task.Delay(120); MouseMsg(h, 0x200, 0, c, send); await Task.Delay(180); bool tied = held && Native.Hold(h, true);
+        try
         {
-            int key = new int[] { 0x28, 0x26, 0x27, 0x25 }[way - 7]; // bas, haut, droite, gauche : on avance tant que la selection bouge
-            for (int i = 0; i < Roster.Rows && s != null && s.Who != row; i++) { int was = s.Who; Native.PostKey(h, key); s = await Settle(h, row, was); if (s == null || s.Who == was || s.Who < 0) break; }
-            return s;
+            for (int k = 0; k < (twice ? 2 : 1); k++) { MouseMsg(h, k == 0 ? 0x201u : 0x203u, 1, c, send); await Task.Delay(hold / 2); MouseMsg(h, 0x200, 1, c, send); await Task.Delay(hold / 2); if (tied) Native.Lift(); MouseMsg(h, 0x202, 0, c, send); await Task.Delay(90); }
         }
-        // un client en arriere-plan affiche peu d'images par seconde : le bouton doit rester enfonce assez longtemps pour etre vu
-        int hold = new int[] { 300, 1000, 300, 300, 120, 300, 60 }[way]; bool send = way == 2 || way == 5;
-        if (way >= 5) { Native.Post(h, 0x1C, 1, Point.Empty); Native.Post(h, 0x86, 1, Point.Empty); Native.Post(h, 0x06, 1, Point.Empty); Native.Post(h, 0x07, 0, Point.Empty); await Task.Delay(300); }
-        MouseMsg(h, 0x200, 0, new Point(c.X - 6, c.Y), send); await Task.Delay(200); MouseMsg(h, 0x200, 0, c, send); await Task.Delay(350); await Keep(b, h, "facon " + (way + 1) + " survol");
-        MouseMsg(h, 0x201, 1, c, send); await Task.Delay(hold / 2); if (way == 1) MouseMsg(h, 0x200, 1, new Point(c.X + 1, c.Y), send); await Task.Delay(hold / 2); MouseMsg(h, 0x202, 0, c, send);
-        if (way == 3 || way == 4) { await Task.Delay(90); MouseMsg(h, way == 3 ? 0x203u : 0x201u, 1, c, send); await Task.Delay(hold); MouseMsg(h, 0x202, 0, c, send); }
-        await Task.Delay(250); MouseMsg(h, 0x200, 0, away, send); int had = s.Who; s = await Settle(h, row, had); await Keep(b, h, "facon " + (way + 1) + " apres"); return s;
+        finally { if (tied) Native.Hold(h, false); }
+        await Task.Delay(120); MouseMsg(h, 0x200, 0, away, send);
     }
     static void MouseMsg(IntPtr h, uint m, int w, Point p, bool send) { if (send) Native.SendMouse(h, m, w, p); else Native.Post(h, m, w, p); }
     // Attend que le pseudo du centre ait change et soit stable.
