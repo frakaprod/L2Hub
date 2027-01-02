@@ -1,3 +1,5 @@
-- Connexion automatique plus fiable quand plusieurs box se lancent en même temps : si le jeu est encore figé ou ne reçoit pas la saisie, L2 Hub patiente et réessaie au lieu d'abandonner.
-- Message plus clair quand c'est le mot de passe enregistré qui pose problème.
-- Les espaces ajoutées par erreur en copiant un mot de passe sont retirées à l'enregistrement.
+- Nouveau : choisis ton personnage. Clique sur une box éteinte, passe la souris sur un compte : ses personnages s'affichent à côté, avec leur bannière. Clique sur l'un d'eux, et L2 Hub se connecte jusqu'en jeu.
+- Important : connecte chaque compte une première fois, jusqu'à l'écran de sélection. L2 Hub enregistre alors ses personnages, et tu pourras les choisir dès le lancement suivant.
+- La liste se met à jour à chaque connexion : un nouveau personnage s'ajoute, un personnage supprimé disparaît.
+- Tu peux lancer toutes tes box d'affilée : L2 Hub ne touche pas à ta souris et reste sur la grille.
+- Ton choix est mémorisé : « Tout lancer » et la relance après un plantage remettent le même personnage en jeu. Pour revenir en arrière, choisis « S'arrêter à la sélection ».
