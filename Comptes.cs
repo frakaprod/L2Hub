@@ -366,8 +366,7 @@ partial class MainForm
     }
     // Dernier recours : donne la main a la box un court instant, sous une image figee, sans toucher a la souris.
     bool nudging;
-    Task Nudge(Box b, IntPtr h) { return InFront(b, h, null); }
-    async Task InFront(Box b, IntPtr h, Func<Task> act)
+    async Task Nudge(Box b, IntPtr h)
     {
         for (int i = 0; i < 100 && (farming || nudging || minimized || !Enabled); i++) await Task.Delay(200);
         if (exiting || farming || nudging || minimized || !Enabled || !b.Ready || h != b.Hwnd) return;
@@ -375,7 +374,7 @@ partial class MainForm
         try
         {
             Rectangle z = Bounds; if (WindowState == FormWindowState.Maximized) z.Intersect(Screen.FromControl(this).Bounds); if (!b.Detached) z = Rectangle.Union(z, new Rectangle(area.PointToScreen(Point.Empty), b.Play)); z.Intersect(SystemInformation.VirtualScreen);
-            veil = new Veil(z); veil.Show(); veil.Update(); await Task.Delay(30); Native.SetForegroundWindow(h); await Task.Delay(180); if (act != null) { await Task.Delay(120); if (Native.GetForegroundWindow() == h) await act(); else FarmLog("  la box n'a pas pris la main"); }
+            veil = new Veil(z); veil.Show(); veil.Update(); await Task.Delay(30); Native.SetForegroundWindow(h); await Task.Delay(180);
             if (Native.GetForegroundWindow() == h && front != h) Native.SetForegroundWindow(Native.IsWindow(front) ? front : Handle);
             if (!minimized && !exiting) FixZ(!grid); await Task.Delay(100);
         }
