@@ -136,6 +136,7 @@ class PersoItem : ToolStripMenuItem
 {
     readonly Perso who; readonly bool last;
     public PersoItem(Perso p, bool l, EventHandler go) : base(" ", null, go) { who = p; last = l; AutoSize = false; Size = new Size(Ui.S(236), Ui.S(64)); }
+    public override Size GetPreferredSize(Size c) { return new Size(Ui.S(236), Ui.S(64)); }
     protected override void OnPaint(PaintEventArgs e)
     {
         Graphics g = e.Graphics; g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.PixelOffsetMode = PixelOffsetMode.HighQuality; Rectangle r = new Rectangle(Ui.S(5), Ui.S(3), Width - Ui.S(10), Height - Ui.S(6));
@@ -149,7 +150,7 @@ partial class MainForm
 {
     void AddPersos(ToolStripMenuItem i, Account a, MethodInvoker go)
     {
-        List<Perso> l = Roster.Of(a.Id); if (l.Count == 0) return; string last = Roster.Choice(a.Id); ToolStripDropDownMenu d = (ToolStripDropDownMenu)i.DropDown; d.Renderer = new ToolStripProfessionalRenderer(new MenuColors()); d.Font = Ui.Body; d.ForeColor = Ui.Parchment; d.ShowImageMargin = false;
+        List<Perso> l = Roster.Of(a.Id); if (l.Count == 0) return; string last = Roster.Choice(a.Id); ToolStripDropDownMenu d = (ToolStripDropDownMenu)i.DropDown; d.Renderer = new ToolStripProfessionalRenderer(new MenuColors()); d.Font = Ui.Body; d.ForeColor = Ui.Parchment; d.ShowImageMargin = false; d.MinimumSize = new Size(Ui.S(236) + 4, 0); // sinon Windows cale la largeur sur le texte et coupe les bannieres
         foreach (Perso x in l) { Perso p = x; i.DropDownItems.Add(new PersoItem(p, p.Id == last, delegate { Roster.Choose(a.Id, p.Id); go(); })); }
         i.DropDownItems.Add(new ToolStripSeparator()); i.DropDownItems.Add("S'arrêter à la sélection" + (last == "" ? "  (dernier choix)" : ""), null, delegate { Roster.Choose(a.Id, ""); go(); });
     }
