@@ -150,7 +150,8 @@ partial class MainForm
 {
     void AddPersos(ToolStripMenuItem i, Account a, MethodInvoker go)
     {
-        List<Perso> l = Roster.Of(a.Id); if (l.Count == 0) return; string last = Roster.Choice(a.Id); ToolStripDropDownMenu d = (ToolStripDropDownMenu)i.DropDown; d.Renderer = new ToolStripProfessionalRenderer(new MenuColors()); d.Font = Ui.Body; d.ForeColor = Ui.Parchment; d.ShowImageMargin = false; d.MinimumSize = new Size(Ui.S(236) + 4, 0); // sinon Windows cale la largeur sur le texte et coupe les bannieres
+        List<Perso> l = Roster.Of(a.Id); string last = Roster.Choice(a.Id); ToolStripDropDownMenu d = (ToolStripDropDownMenu)i.DropDown; d.Renderer = new ToolStripProfessionalRenderer(new MenuColors()); d.Font = Ui.Body; d.ForeColor = Ui.Parchment; d.ShowImageMargin = false; d.MinimumSize = new Size(Ui.S(236) + 4, 0); // sinon Windows cale la largeur sur le texte et coupe les bannieres
+        if (l.Count == 0) { i.DropDownItems.Add("Connecte ce compte une première fois : ses persos apparaîtront ici").Enabled = false; return; }
         foreach (Perso x in l) { Perso p = x; i.DropDownItems.Add(new PersoItem(p, p.Id == last, delegate { Roster.Choose(a.Id, p.Id); go(); })); }
         i.DropDownItems.Add(new ToolStripSeparator()); i.DropDownItems.Add("S'arrêter à la sélection" + (last == "" ? "  (dernier choix)" : ""), null, delegate { Roster.Choose(a.Id, ""); go(); });
     }
@@ -211,7 +212,7 @@ partial class MainForm
         {
             int had = s.Who, key, count = 1; if (had < 0) return s;
             if (known >= 0) { key = row > had ? known : known ^ 1; count = Math.Abs(row - had); } else key = new int[] { 0, 1, 4, 5, 2, 3, 6, 7, 0, 1 }[t];
-            bool sent = await Tap(b, h, key, count, t < 4 ? 220 : 600); if (exiting || h != b.Hwnd || b.Step != 5) return s;
+            bool sent = await Tap(b, h, key, count, Math.Min(900, 250 + 200 * t), Math.Min(160, 70 + 30 * t)); if (exiting || h != b.Hwnd || b.Step != 5) return s;
             s = await Settle(h, row, had); if (s == null) return null; FarmLog(who + " : fleche " + ArrowNames[key & 3] + (key > 3 ? " (code)" : "") + " x" + count + (sent ? "" : " non envoyee") + ", rang " + had + " -> " + s.Who);
             await Keep(b, h, "fleche " + (t + 1));
             if (s.Who >= 0 && s.Who != had && known < 0) { known = s.Who > had ? key : key ^ 1; Cfg.PersoWay = known; Cfg.Save(); } // avec deux persos, une fleche peut boucler : sans consequence, on verifie le pseudo a chaque fois
@@ -220,7 +221,7 @@ partial class MainForm
         return s;
     }
     // Donne la main a la box, appuie count fois, puis la rend. L2 Hub reste devant : ce que le joueur voit et clique ne change pas.
-    async Task<bool> Tap(Box b, IntPtr h, int arrow, int count, int wake)
+    async Task<bool> Tap(Box b, IntPtr h, int arrow, int count, int wake, int hold)
     {
         IntPtr front; int calm = 0, scan = Arrows[arrow & 3], vk = arrow > 3 ? 0 : ArrowVk[arrow & 3];
         for (int i = 0; ; i++)
@@ -238,7 +239,7 @@ partial class MainForm
             for (int i = 0; i < count; i++)
             {
                 if (Native.GetForegroundWindow() != h) { done = false; break; } // le joueur a repris la main : on recommencera
-                Native.Scan(scan, vk, true); try { await Task.Delay(70); } finally { Native.Scan(scan, vk, false); } done = Native.GetForegroundWindow() == h; if (i + 1 < count) await Task.Delay(260);
+                Native.Scan(scan, vk, true); try { await Task.Delay(hold); } finally { Native.Scan(scan, vk, false); } done = Native.GetForegroundWindow() == h; if (i + 1 < count) await Task.Delay(260);
             }
             await Task.Delay(40); if (Native.GetForegroundWindow() == h && front != h) Native.SetForegroundWindow(Native.IsWindow(front) ? front : Handle);
         }
@@ -250,7 +251,7 @@ partial class MainForm
     async Task<Seen> Settle(IntPtr h, int row, int was)
     {
         Seen s = null, last = null; int none = 0;
-        for (int i = 0; i < 7; i++) { await Task.Delay(220); await Awake(h); s = await Look(h); if (s == null) { if (++none >= 3) return null; continue; } if (s.Who >= 0 && s.Who != was && last != null && last.Who == s.Who && last.Lit == s.Lit) return s; last = s; }
+        for (int i = 0; i < 5; i++) { await Task.Delay(200); await Awake(h); s = await Look(h); if (s == null) { if (++none >= 3) return null; continue; } if (s.Who >= 0 && s.Who != was && last != null && last.Who == s.Who && last.Lit == s.Lit) return s; last = s; }
         return last;
     }
 }

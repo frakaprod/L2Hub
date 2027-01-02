@@ -2,7 +2,7 @@
 
 Lance et regroupe jusqu'à 12 clients Lineage 2 dans une seule fenêtre Windows : grille de miniatures en direct, un clic pour ouvrir une box en grand.
 
-L2 Hub ne modifie pas le jeu et ne lit pas sa mémoire. Il n'agit dans les clients que dans deux cas. Avec le bouton d'auto-farm, il repère à l'écran le bouton du jeu et clique dessus dans les box choisies. Au lancement d'une box pour laquelle tu as choisi un compte, il remplit l'écran de connexion et s'arrête à la sélection du personnage.
+L2 Hub ne modifie pas le jeu et ne lit pas sa mémoire. Il n'agit dans les clients que dans deux cas. Avec le bouton d'auto-farm, il repère à l'écran le bouton du jeu et clique dessus dans les box choisies. Au lancement d'une box pour laquelle tu as choisi un compte, il remplit l'écran de connexion. Si tu as aussi choisi un personnage, il le sélectionne au clavier et entre en jeu ; sinon, il s'arrête à la sélection.
 
 Les comptes sont facultatifs et restent sur ton PC, dans `%APPDATA%\L2Hub\comptes.dat`, chiffrés par Windows et liés à ta session. Ils ne sont envoyés nulle part. Vérifie quand même que ton serveur autorise ce type d'outil.
 
