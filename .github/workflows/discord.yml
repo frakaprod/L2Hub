@@ -6,6 +6,13 @@ on:
       message:
         description: "Message libre (vide : annonce de la version actuelle)"
         required: false
+      sondage:
+        description: "Sondage : question, puis une reponse par ligne (emoji | texte)"
+        required: false
+      heures:
+        description: "Duree du sondage en heures (1 a 768)"
+        required: false
+        default: "168"
 permissions:
   contents: read
 jobs:
@@ -16,4 +23,6 @@ jobs:
       - env:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
           MESSAGE: ${{ inputs.message }}
+          SONDAGE: ${{ inputs.sondage }}
+          HEURES: ${{ inputs.heures }}
         run: python3 .github/discord.py "$(tr -d '\r\n ' < version.txt)"
