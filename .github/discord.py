@@ -1,5 +1,5 @@
 # Annonce une version dans le salon Discord. L'adresse du webhook vient du secret DISCORD_WEBHOOK, jamais du depot.
-import json, os, sys, urllib.error, urllib.request
+import json, os, re, sys, urllib.error, urllib.request
 hook, version, repo = os.environ.get("DISCORD_WEBHOOK", "").strip(), sys.argv[1], os.environ["GITHUB_REPOSITORY"]
 if not hook:
     print("Secret DISCORD_WEBHOOK absent : pas d'annonce."); sys.exit(0)
@@ -22,11 +22,18 @@ if poll:
     def media(l):
         e, _, t = l.partition("|"); return {"poll_media": {"text": t.strip(), "emoji": {"name": e.strip()}}} if t else {"poll_media": {"text": l}}
     del body["embeds"]
-    body["content"] = note[:1900]
+    if note: body["content"] = note[:1900]
     body["poll"] = {"question": {"text": q[:300]}, "answers": [media(l) for l in answers[:10]], "duration": int(os.environ.get("HEURES") or 168), "allow_multiselect": False, "layout_type": 1}
-req = urllib.request.Request(hook, json.dumps(body).encode(), {"Content-Type": "application/json", "User-Agent": "L2Hub-release (https://github.com/%s, 1.0)" % repo})
+hook = re.sub(r"/api/(v\d+/)?webhooks/", "/api/v10/webhooks/", hook.split("?")[0])  # sans numero de version, Discord ignore les sondages
+def call(url, data=None, method="POST"):
+    r = urllib.request.Request(url, data, {"Content-Type": "application/json", "User-Agent": "L2Hub-release (https://github.com/%s, 1.0)" % repo}, method=method)
+    return urllib.request.urlopen(r, timeout=20)
 try:
-    with urllib.request.urlopen(req, timeout=20) as r: print("Annonce envoyee,", r.status)
+    with call(hook + "?wait=true", json.dumps(body).encode()) as r: made = json.loads(r.read() or b"{}")
+    if poll and not made.get("poll"):
+        if made.get("id"): call(f"{hook}/messages/{made['id']}", method="DELETE").close()  # ne pas laisser un message sans son sondage
+        print("::warning::Discord a ignore le sondage, message retire"); sys.exit(1)
+    print("Annonce envoyee," + (" sondage cree, %d reponses, fin %s" % (len(made["poll"]["answers"]), made["poll"].get("expiry")) if poll else " message cree"))
 except urllib.error.HTTPError as e:
     print("::warning::Annonce Discord refusee :", e.code, e.read().decode("utf-8", "replace")[:600]); sys.exit(1)
 except Exception as e:
