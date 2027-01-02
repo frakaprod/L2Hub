@@ -76,7 +76,7 @@ static class Native
     public const int Move = 0xC001;
     [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
     // Messages envoyes a une fenetre precise, sans toucher au clavier ni a la souris du joueur.
-    public static void PostKey(IntPtr h, int vk) { int l = 1 | (int)MapVirtualKey((uint)vk, 0) << 16; if (vk == 0x23) l |= 1 << 24; PostMessage(h, 0x100, new IntPtr(vk), new IntPtr(l)); PostMessage(h, 0x101, new IntPtr(vk), new IntPtr(unchecked((int)0xC0000000) | l)); }
+    public static void PostKey(IntPtr h, int vk) { int l = 1 | (int)MapVirtualKey((uint)vk, 0) << 16; if (vk >= 0x23 && vk <= 0x28) l |= 1 << 24; PostMessage(h, 0x100, new IntPtr(vk), new IntPtr(l)); PostMessage(h, 0x101, new IntPtr(vk), new IntPtr(unchecked((int)0xC0000000) | l)); }
     public static void PostChar(IntPtr h, char c) { PostMessage(h, 0x102, new IntPtr(c), new IntPtr(1)); }
     public static void SendChar(IntPtr h, char c) { IntPtr r; SendMessageTimeout(h, 0x102, new IntPtr(c), new IntPtr(1), 2, 200, out r); }
     public static void Post(IntPtr h, uint m, int w, Point p) { PostMessage(h, m, new IntPtr(w), new IntPtr(p.Y << 16 | p.X & 0xFFFF)); }
@@ -131,7 +131,7 @@ class Config
 {
     public string Path = "", Args = "";
     public int Delay = 5;
-    public bool Farm = true; public bool[] FarmOn = new bool[Max]; public double FarmScale = 0; public string Display = ""; public double Zoom = 1; public bool LoginOk; // LoginOk : une connexion automatique a deja abouti ; Display : affichage de ce PC lors de la derniere mesure ; Zoom : taille des boutons du jeu constatee avec cet affichage // auto-farm : bouton affiche, box cochees, echelle du bouton trouvee la derniere fois
+    public bool Farm = true; public bool[] FarmOn = new bool[Max]; public double FarmScale = 0; public string Display = ""; public double Zoom = 1; public int PersoWay = -1; public bool LoginOk; // LoginOk : une connexion automatique a deja abouti ; Display : affichage de ce PC lors de la derniere mesure ; Zoom : taille des boutons du jeu constatee avec cet affichage // auto-farm : bouton affiche, box cochees, echelle du bouton trouvee la derniere fois
     public bool AutoRestart = true, Sounds = true, Alerts = true, AutoUpdate = true, Configured = false; // Configured : premiere configuration validee
     public const int Max = 12;
     public string Win = ""; // place de L2 Hub : x,y,largeur,hauteur,agrandi
@@ -167,6 +167,7 @@ class Config
                 else if (k == "autofarm") c.Farm = v == "1";
                 else if (k == "farmbox") { for (int j = 0; j < Max && j < v.Length; j++) c.FarmOn[j] = v[j] == '1'; }
                 else if (k == "display") c.Display = v;
+                else if (k == "persoway") { int q; if (int.TryParse(v, out q) && q >= 0 && q <= 6) c.PersoWay = q; }
                 else if (k == "loginok") c.LoginOk = v == "1";
                 else if (k == "zoom") { int q; if (int.TryParse(v, out q) && q >= 60 && q <= 400) c.Zoom = q / 100.0; }
                 else if (k == "farmscale") { int q; if (int.TryParse(v, out q) && q >= 80 && q <= 200) c.FarmScale = q / 100.0; }
@@ -197,7 +198,7 @@ class Config
         List<string> l = new List<string>();
         l.Add("path=" + Path); l.Add("args=" + Args); l.Add("win=" + Win); l.Add("delay=" + Delay); l.Add("count=" + Count); l.Add("cols=" + Cols); l.Add("bar=" + Bar);
         l.Add("configured=" + (Configured ? "1" : "0")); l.Add("autorestart=" + (AutoRestart ? "1" : "0")); l.Add("sounds=" + (Sounds ? "1" : "0")); l.Add("alerts=" + (Alerts ? "1" : "0")); l.Add("autoupdate=" + (AutoUpdate ? "1" : "0"));
-        string on = ""; foreach (bool f in FarmOn) on += f ? "1" : "0"; l.Add("autofarm=" + (Farm ? "1" : "0")); l.Add("farmbox=" + on); l.Add("display=" + Display); l.Add("loginok=" + (LoginOk ? "1" : "0")); l.Add("zoom=" + (int)Math.Round(Zoom * 100)); l.Add("farmscale=" + (int)Math.Round(FarmScale * 100));
+        string on = ""; foreach (bool f in FarmOn) on += f ? "1" : "0"; l.Add("autofarm=" + (Farm ? "1" : "0")); l.Add("farmbox=" + on); l.Add("display=" + Display); l.Add("persoway=" + PersoWay); l.Add("loginok=" + (LoginOk ? "1" : "0")); l.Add("zoom=" + (int)Math.Round(Zoom * 100)); l.Add("farmscale=" + (int)Math.Round(FarmScale * 100));
         for (int i = 0; i < Names.Length; i++) { l.Add("name" + i + "=" + Names[i]); if (Acct[i].Length > 0) l.Add("acct" + i + "=" + Acct[i]); }
         try { File.WriteAllLines(FileName, l.ToArray()); } catch (Exception) { }
     }

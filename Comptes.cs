@@ -153,7 +153,7 @@ partial class MainForm
     void PickAccount(Box b, Control on, Point at, MethodInvoker go)
     {
         ContextMenuStrip m = NewMenu(); Account last = Vault.Get(Cfg.Acct[b.Index]); List<Account> l = new List<Account>(Vault.All); if (last != null) { l.Remove(last); l.Insert(0, last); }
-        foreach (Account x in l) { Account a = x; bool used = InPlay(a, b); ToolStripItem i = m.Items.Add(a.Name.Replace("&", "&&") + (used ? "  (déjà en jeu)" : a == last ? "  (dernier utilisé)" : ""), null, delegate { Cfg.Acct[b.Index] = a.Id; Cfg.Save(); go(); }); i.Enabled = !used; }
+        foreach (Account x in l) { Account a = x; bool used = InPlay(a, b); ToolStripItem i = m.Items.Add(a.Name.Replace("&", "&&") + (used ? "  (déjà en jeu)" : a == last ? "  (dernier utilisé)" : ""), null, delegate { m.Close(); Cfg.Acct[b.Index] = a.Id; Cfg.Save(); go(); }); i.Enabled = !used; if (!used) AddPersos((ToolStripMenuItem)i, a, delegate { m.Close(); Cfg.Acct[b.Index] = a.Id; Cfg.Save(); go(); }); }
         if (l.Count > 0) m.Items.Add(new ToolStripSeparator());
         m.Items.Add("Sans connexion automatique", null, delegate { Cfg.Acct[b.Index] = ""; Cfg.Save(); go(); });
         m.Items.Add("Nouveau compte…", null, delegate { Account a = EditAccount(null, this, true); if (a != null && InPlay(a, b)) { Say("Ce compte est déjà en jeu dans une autre box."); return; } if (a != null) { Cfg.Acct[b.Index] = a.Id; Cfg.Save(); go(); } });
@@ -192,7 +192,7 @@ partial class MainForm
                     Account a = Vault.All[i]; int y = 56 + i * 42; f.Text0(a.Name, 24, y + 6, 240, 24, Ui.Parchment).AutoEllipsis = true;
                     GButton e = f.Btn("Modifier", false, 276, y, 104), d = f.Btn("Supprimer", false, 390, y, 106);
                     e.Click += delegate { act = delegate { EditAccount(a, owner, false); }; f.DialogResult = DialogResult.Retry; };
-                    d.Click += delegate { act = delegate { if (Ui.Ask(owner, "Supprimer le compte « " + a.Name + " » de L2 Hub ?", true)) { Vault.All.Remove(a); Vault.Save(); } }; f.DialogResult = DialogResult.Retry; };
+                    d.Click += delegate { act = delegate { if (Ui.Ask(owner, "Supprimer le compte « " + a.Name + " » de L2 Hub ?", true)) { Vault.All.Remove(a); Vault.Save(); Roster.Forget(a.Id); } }; f.DialogResult = DialogResult.Retry; };
                 }
                 f.Buttons("Fermer", null); if (Taught.Any) { GButton fo = f.Btn("Oublier les écrans", false, 204, f.Full - 48, 150); fo.Click += delegate { act = delegate { if (Ui.Ask(owner, "Oublier les écrans que tu as montrés à L2 Hub ?", true)) Taught.Forget(); }; f.DialogResult = DialogResult.Retry; }; } GButton add = f.Btn("Ajouter un compte", n == 0, 24, f.Full - 48, 170); add.Click += delegate { act = delegate { EditAccount(null, owner, false); }; f.DialogResult = DialogResult.Retry; };
                 f.ShowDialog(owner);
@@ -227,8 +227,8 @@ partial class MainForm
     static List<string> Wanted(int step)
     {
         List<string> l = new List<string>(); if (step == 1) { if (Taught.Has("login.png")) l.Add("@login"); l.Add("login"); return l; }
-        if (step == 4) { l.Add("confirm"); return l; }
-        l.AddRange(Taught.Next()); l.Add(step == 2 ? "agree" : "confirm"); l.Add(step == 2 ? "confirm" : "agree"); if (step == 2) { if (Taught.Has("login.png")) l.Add("@login"); l.Add("login"); } return l;
+        if (step == 5) { l.Add("start"); return l; } if (step == 4) { l.Add("confirm"); l.Add("start"); return l; }
+        l.AddRange(Taught.Next()); l.Add(step == 2 ? "agree" : "confirm"); l.Add(step == 2 ? "confirm" : "agree"); if (step == 2) { if (Taught.Has("login.png")) l.Add("@login"); l.Add("login"); } l.Add("start"); return l;
     }
     async Task LoginStep(Box b, IntPtr h)
     {
@@ -247,16 +247,18 @@ partial class MainForm
         double lost = b.Known == DateTime.MaxValue ? 0 : (DateTime.Now - b.Known).TotalSeconds;
         if (DateTime.Now > b.StepEnd)
         {
-            Account a = Vault.Get(b.Acct); EndLogin(b, step == 1 ? "Écran de connexion non reconnu" : step == 2 ? "Connexion refusée ? Vérifie « " + (a == null ? "" : a.Name) + " »" : "Connexion non terminée : continue à la main"); return;
+            if (step == 5) { EndLogin(b, null); return; } Account a = Vault.Get(b.Acct); EndLogin(b, step == 1 ? "Écran de connexion non reconnu" : step == 2 ? "Connexion refusée ? Vérifie « " + (a == null ? "" : a.Name) + " »" : "Connexion non terminée : continue à la main"); return;
         }
         if (v == null)
         {
-            if (step == 4) { if (++b.Gone >= 3) { Cfg.LoginOk = true; Cfg.Save(); EndLogin(b, null); } }
+            if (step == 4) { if (++b.Gone >= 3) { Cfg.LoginOk = true; Cfg.Save(); b.Gone = 0; Next(b, 5); } }
+            else if (step == 5) { if (lost > 30) { FarmLog(who + " : selection du personnage non reconnue"); EndLogin(b, null); } }
             else if (step == 1) { if (lost > 45 && !b.Offered) { b.Offered = true; FarmLog(who + " : ecran de connexion inconnu" + (s == null ? ", pas d'image" : ", image " + s.W + "x" + s.H)); Offer(b, "Écran de connexion non reconnu", true); } }
             else if (lost > (step == 2 ? 15 : 8)) { if (step == 3 && Taught.End) { Cfg.LoginOk = true; Cfg.Save(); EndLogin(b, null); return; } FarmLog(who + " : ecran inconnu apres " + b.Screen); if (step == 2 && Cfg.LoginOk) { Account a = Vault.Get(b.Acct); EndLogin(b, "Connexion refusée ? Vérifie « " + (a == null ? "" : a.Name) + " »"); return; } EndLogin(b, null); Offer(b, step == 2 ? "Mot de passe refusé, ou écran inconnu ?" : "Écran inconnu après le login", false); }
             return;
         }
         b.Gone = 0; string name = v.Name;
+        if (name == "start") { Cfg.LoginOk = true; if (step != 5) Next(b, 5); b.StepEnd = DateTime.Now.AddMinutes(3); await PickPerso(b, h); return; }
         if (step == 1)
         {
             FarmLog(who + " : ecran " + name + " en " + v.At + " x" + v.Scale.ToString("0.00") + " score " + v.Score.ToString("0.00") + ", image " + s.W + "x" + s.H + ", affichage " + Cfg.Display); if (name == "login") Learn(v.Scale); Toast.CloseFor(who);

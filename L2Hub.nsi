@@ -89,6 +89,7 @@ Section "Uninstall"
   Delete "$APPDATA\L2Hub\config.ini"
   Delete "$APPDATA\L2Hub\comptes.dat"
   RMDir /r "$APPDATA\L2Hub\ecrans"
+  RMDir /r "$APPDATA\L2Hub\persos"
   RMDir "$APPDATA\L2Hub"
   keep:
 SectionEnd

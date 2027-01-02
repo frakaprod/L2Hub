@@ -296,7 +296,7 @@ partial class MainForm
         if (bad.Count > 0) Toast.Show(Screen.FromControl(this), "Auto-farm", (bad.Count == 1 ? "Sans réponse : " : bad.Count + " box sans réponse : ") + string.Join(", ", names.ToArray()), false, null, null, null);
     }
     // Depannage : trace ecrite seulement si un fichier journal.txt existe deja a cote du programme.
-    static void FarmLog(string t) { string f = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "journal.txt"); if (BuildInfo.Version != "1.8.9" && !File.Exists(f)) return; try { File.AppendAllText(f, DateTime.Now.ToString("HH:mm:ss.fff ") + t + "\r\n"); } catch (Exception) { } }
+    static void FarmLog(string t) { string f = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "journal.txt"); if (BuildInfo.Version != "1.10.9" && !File.Exists(f)) return; try { File.AppendAllText(f, DateTime.Now.ToString("HH:mm:ss.fff ") + t + "\r\n"); } catch (Exception) { } }
     // Image d'une box a la taille reelle du jeu, meme cachee. Si Windows ne la donne pas et que la box est devant, on la lit a l'ecran.
     Task<Bitmap> Snap(IntPtr h)
     {
