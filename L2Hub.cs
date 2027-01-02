@@ -79,13 +79,14 @@ static class Native
     public static void PostKey(IntPtr h, int vk) { int l = 1 | (int)MapVirtualKey((uint)vk, 0) << 16; if (vk >= 0x23 && vk <= 0x28) l |= 1 << 24; PostMessage(h, 0x100, new IntPtr(vk), new IntPtr(l)); PostMessage(h, 0x101, new IntPtr(vk), new IntPtr(unchecked((int)0xC0000000) | l)); }
     public static void PostChar(IntPtr h, char c) { PostMessage(h, 0x102, new IntPtr(c), new IntPtr(1)); }
     public static void SendChar(IntPtr h, char c) { IntPtr r; SendMessageTimeout(h, 0x102, new IntPtr(c), new IntPtr(1), 2, 200, out r); }
-    // Touche gardee enfoncee un moment : un client en arriere-plan affiche peu d'images par seconde et peut rater un appui trop bref.
-    public static async System.Threading.Tasks.Task HoldKey(IntPtr h, int vk, int ms, bool send)
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int k);
+    public static bool ButtonDown() { return GetAsyncKeyState(1) < 0 || GetAsyncKeyState(2) < 0; }
+    // Vraie touche du clavier, par son code materiel (fleches : touches etendues). Va a la fenetre qui a la main.
+    public static void Scan(int code, int vk, bool down)
     {
-        int l = 1 | (int)MapVirtualKey((uint)vk, 0) << 16 | 1 << 24, up = unchecked((int)0xC0000000) | l; IntPtr r;
-        if (send) SendMessageTimeout(h, 0x100, new IntPtr(vk), new IntPtr(l), 2, 300, out r); else PostMessage(h, 0x100, new IntPtr(vk), new IntPtr(l));
-        await System.Threading.Tasks.Task.Delay(ms);
-        if (send) SendMessageTimeout(h, 0x101, new IntPtr(vk), new IntPtr(up), 2, 300, out r); else PostMessage(h, 0x101, new IntPtr(vk), new IntPtr(up));
+        int f = (vk == 0 ? 8 : 0) | 1 | (down ? 0 : 2), k = vk | code << 16; // vk a 0 : code materiel seul ; meme disposition memoire que KEYBDINPUT
+        if (IntPtr.Size == 8) { INPUT64 i = new INPUT64(); i.type = 1; i.dx = k; i.dy = f; Send64(1, new INPUT64[] { i }, Marshal.SizeOf(typeof(INPUT64))); }
+        else { INPUT i = new INPUT(); i.type = 1; i.dx = k; i.dy = f; Send32(1, new INPUT[] { i }, Marshal.SizeOf(typeof(INPUT))); }
     }
     public static void Post(IntPtr h, uint m, int w, Point p) { PostMessage(h, m, new IntPtr(w), new IntPtr(p.Y << 16 | p.X & 0xFFFF)); }
     [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint f);
@@ -175,7 +176,7 @@ class Config
                 else if (k == "autofarm") c.Farm = v == "1";
                 else if (k == "farmbox") { for (int j = 0; j < Max && j < v.Length; j++) c.FarmOn[j] = v[j] == '1'; }
                 else if (k == "display") c.Display = v;
-                else if (k == "persotouche") { int q; if (int.TryParse(v, out q) && q >= 0 && q <= 5) c.PersoWay = q; }
+                else if (k == "persofleche") { int q; if (int.TryParse(v, out q) && q >= 0 && q <= 7) c.PersoWay = q; }
                 else if (k == "loginok") c.LoginOk = v == "1";
                 else if (k == "zoom") { int q; if (int.TryParse(v, out q) && q >= 60 && q <= 400) c.Zoom = q / 100.0; }
                 else if (k == "farmscale") { int q; if (int.TryParse(v, out q) && q >= 80 && q <= 200) c.FarmScale = q / 100.0; }
@@ -206,7 +207,7 @@ class Config
         List<string> l = new List<string>();
         l.Add("path=" + Path); l.Add("args=" + Args); l.Add("win=" + Win); l.Add("delay=" + Delay); l.Add("count=" + Count); l.Add("cols=" + Cols); l.Add("bar=" + Bar);
         l.Add("configured=" + (Configured ? "1" : "0")); l.Add("autorestart=" + (AutoRestart ? "1" : "0")); l.Add("sounds=" + (Sounds ? "1" : "0")); l.Add("alerts=" + (Alerts ? "1" : "0")); l.Add("autoupdate=" + (AutoUpdate ? "1" : "0"));
-        string on = ""; foreach (bool f in FarmOn) on += f ? "1" : "0"; l.Add("autofarm=" + (Farm ? "1" : "0")); l.Add("farmbox=" + on); l.Add("display=" + Display); l.Add("persotouche=" + PersoWay); l.Add("loginok=" + (LoginOk ? "1" : "0")); l.Add("zoom=" + (int)Math.Round(Zoom * 100)); l.Add("farmscale=" + (int)Math.Round(FarmScale * 100));
+        string on = ""; foreach (bool f in FarmOn) on += f ? "1" : "0"; l.Add("autofarm=" + (Farm ? "1" : "0")); l.Add("farmbox=" + on); l.Add("display=" + Display); l.Add("persofleche=" + PersoWay); l.Add("loginok=" + (LoginOk ? "1" : "0")); l.Add("zoom=" + (int)Math.Round(Zoom * 100)); l.Add("farmscale=" + (int)Math.Round(FarmScale * 100));
         for (int i = 0; i < Names.Length; i++) { l.Add("name" + i + "=" + Names[i]); if (Acct[i].Length > 0) l.Add("acct" + i + "=" + Acct[i]); }
         try { File.WriteAllLines(FileName, l.ToArray()); } catch (Exception) { }
     }
@@ -1074,7 +1075,8 @@ partial class MainForm : Form
         t.dest.L = x; t.dest.T = y; t.dest.R = x + w; t.dest.B = y + h; t.opacity = 255; t.visible = show ? 1 : 0;
         Native.DwmUpdateThumbnailProperties(b.Thumb, ref t);
     }
-    static ContextMenuStrip NewMenu() { ContextMenuStrip m = new ContextMenuStrip(); m.Renderer = new ToolStripProfessionalRenderer(new MenuColors()); m.Font = Ui.Body; m.ForeColor = Ui.Parchment; m.ShowImageMargin = false; return m; }
+    static ContextMenuStrip NewMenu() { ContextMenuStrip m = new ContextMenuStrip(); m.Renderer = new ToolStripProfessionalRenderer(new MenuColors()); m.Font = Ui.Body; m.ForeColor = Ui.Parchment; m.ShowImageMargin = false; m.Opened += delegate { menus++; }; m.Closed += delegate { menus = Math.Max(0, menus - 1); }; return m; }
+    static int menus; // menus ouverts
     void SlotMenu(Box b, Control on, Point at)
     {
         ContextMenuStrip m = NewMenu();

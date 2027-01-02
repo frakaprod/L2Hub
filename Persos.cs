@@ -187,14 +187,12 @@ partial class MainForm
         FarmLog(who + " : " + Roster.Update(acc, s.List) + ", liste a " + s.Top + ", selection au rang " + s.Lit);
         string want = Roster.Choice(acc); if (want == "") { EndLogin(b, null); return; }
         Perso p = null; foreach (Perso x in s.List) if (x.Id == want) p = x; if (p == null) { Roster.Choose(acc, ""); EndLogin(b, "Ce perso n'est plus sur le compte"); return; }
-        FarmLog(who + " : pseudo au centre, rang " + s.Who + " (" + s.Marks.Trim() + "), voulu " + p.Row); int from = Cfg.PersoWay; bool touched = false;
-        for (int t = -1; t < Ways && !Picked(s, p.Row, touched); t++)
+        FarmLog(who + " : pseudo au centre, rang " + s.Who + " (" + s.Marks.Trim() + "), voulu " + p.Row);
+        if (!Picked(s, p.Row, false))
         {
-            int way = t < 0 ? from : t; if (way < 0 || t >= 0 && way == from) continue; touched = true;
-            s = await Select(b, h, p.Row, s, way); if (exiting || h != b.Hwnd || b.Step != 5) return; if (s == null) { FarmLog(who + " : l'ecran a change"); EndLogin(b, null); return; }
-            bool ok = Picked(s, p.Row, true); FarmLog(who + " : selection, facon " + (way + 1) + (ok ? " ok" : " sans effet") + " (" + s.Marks.Trim() + ")"); if (ok && way != from) { Cfg.PersoWay = way; Cfg.Save(); }
+            s = await Reach(b, h, p.Row, s); if (exiting || h != b.Hwnd || b.Step != 5) return; if (s == null) { FarmLog(who + " : l'ecran a change"); EndLogin(b, null); return; }
+            if (!Picked(s, p.Row, true)) { EndLogin(b, "Perso non sélectionné : choisis-le à la main"); return; }
         }
-        if (!Picked(s, p.Row, touched)) { EndLogin(b, "Perso non sélectionné : choisis-le à la main"); return; }
         for (int i = 0; i < 3; i++)
         {
             FarmLog(who + " : entree en jeu, validation " + (i + 1)); Native.PostKey(h, 0x0D);
@@ -204,20 +202,49 @@ partial class MainForm
     }
     // Le bon perso est-il vraiment selectionne ? Le pseudo du centre fait foi. S'il est illisible, on n'accepte que la selection d'origine du jeu, jamais le resultat d'un clic.
     static bool Picked(Seen s, int row, bool touched) { return s.Who >= 0 ? s.Who == row && (s.Lit == row || s.Lit < 0) : !touched && s.Lit == row; }
-    const int Ways = 6;
-    // Change de personnage avec les fleches, envoyees a la fenetre de la box meme cachee : ni souris, ni passage au premier plan.
-    // Rend l'ecran obtenu, ou null s'il a disparu.
-    async Task<Seen> Select(Box b, IntPtr h, int row, Seen s, int way)
+    // Le jeu ne lit les fleches que sur le vrai clavier, et seulement si la box a la main. On la lui donne donc un court instant, sans l'afficher ni toucher a la souris.
+    static readonly int[] Arrows = { 0x4D, 0x4B, 0x50, 0x48 }; static readonly int[] ArrowVk = { 0x27, 0x25, 0x28, 0x26 }; static readonly string[] ArrowNames = { "droite", "gauche", "bas", "haut" }; // codes materiels
+    async Task<Seen> Reach(Box b, IntPtr h, int row, Seen s)
     {
-        int hold = way < 2 ? 90 : way < 4 ? 250 : 60; bool tall = way == 1 || way == 3, send = way >= 4; if (way == 5) tall = true;
-        foreach (int key in tall ? new int[] { 0x28, 0x26 } : new int[] { 0x27, 0x25 }) // bas et haut, ou droite et gauche
-            for (int i = 0; i < Roster.Rows && s != null && s.Who != row; i++)
+        string who = Cfg.Names[b.Index]; int known = Cfg.PersoWay; // + 4 : code materiel seul. fleche qui fait descendre dans la liste, apprise une fois pour toutes
+        for (int t = 0; t < 10 && s != null && s.Who != row; t++)
+        {
+            int had = s.Who, key, count = 1; if (had < 0) return s;
+            if (known >= 0) { key = row > had ? known : known ^ 1; count = Math.Abs(row - had); } else key = new int[] { 0, 1, 4, 5, 2, 3, 6, 7, 0, 1 }[t];
+            bool sent = await Tap(b, h, key, count, t < 4 ? 220 : 600); if (exiting || h != b.Hwnd || b.Step != 5) return s;
+            s = await Settle(h, row, had); if (s == null) return null; FarmLog(who + " : fleche " + ArrowNames[key & 3] + (key > 3 ? " (code)" : "") + " x" + count + (sent ? "" : " non envoyee") + ", rang " + had + " -> " + s.Who);
+            await Keep(b, h, "fleche " + (t + 1));
+            if (s.Who >= 0 && s.Who != had && known < 0) { known = s.Who > had ? key : key ^ 1; Cfg.PersoWay = known; Cfg.Save(); } // avec deux persos, une fleche peut boucler : sans consequence, on verifie le pseudo a chaque fois
+            else if (known >= 0 && sent && s.Who == had && t >= 3) known = -1;
+        }
+        return s;
+    }
+    // Donne la main a la box, appuie count fois, puis la rend. L2 Hub reste devant : ce que le joueur voit et clique ne change pas.
+    async Task<bool> Tap(Box b, IntPtr h, int arrow, int count, int wake)
+    {
+        IntPtr front; int calm = 0, scan = Arrows[arrow & 3], vk = arrow > 3 ? 0 : ArrowVk[arrow & 3];
+        for (int i = 0; ; i++)
+        {   // jamais pendant un menu, une fenetre, un clic en cours, ni pendant que le joueur ecrit ou joue ailleurs
+            if (exiting || h != b.Hwnd || b.Step != 5 || i > 3600) return false; front = Native.GetForegroundWindow();
+            bool free = !farming && !nudging && !minimized && !moving && Enabled && menus == 0 && !Native.ButtonDown() && (front == Handle || Native.IdleMs() > 1500); calm = free ? calm + 1 : 0; if (calm >= 2) break; await Task.Delay(50);
+        }
+        nudging = true; bool mine = front == Handle && !b.Detached, done = false; Veil veil = null; uint keep = Native.NOMOVE | Native.NOSIZE | 0x10;
+        try
+        {
+            if (mine) Native.Pos(Handle, new IntPtr(-1), Rectangle.Empty, keep); // L2 Hub devant tout : la box prend la main derriere lui
+            else if (!b.Detached) { Rectangle z = Rectangle.Union(Bounds, new Rectangle(area.PointToScreen(Point.Empty), b.Play)); z.Intersect(SystemInformation.VirtualScreen); veil = new Veil(z); veil.Show(); veil.Update(); await Task.Delay(30); }
+            Native.SetForegroundWindow(h); for (int i = 0; i < 20 && Native.GetForegroundWindow() != h; i++) await Task.Delay(20);
+            await Task.Delay(wake);
+            for (int i = 0; i < count; i++)
             {
-                if (exiting || h != b.Hwnd || b.Step != 5) return s; int had = s.Who; await Native.HoldKey(h, key, hold, send); s = await Settle(h, row, had);
-                if (s != null) FarmLog("  fleche " + (key == 0x27 ? "droite" : key == 0x25 ? "gauche" : key == 0x28 ? "bas" : "haut") + " : rang " + had + " -> " + s.Who);
-                if (s == null || s.Who == had || s.Who < 0) break; // sans effet, ou au bout de la liste : on essaie l'autre sens
+                if (Native.GetForegroundWindow() != h) { done = false; break; } // le joueur a repris la main : on recommencera
+                Native.Scan(scan, vk, true); try { await Task.Delay(70); } finally { Native.Scan(scan, vk, false); } done = Native.GetForegroundWindow() == h; if (i + 1 < count) await Task.Delay(260);
             }
-        if (s != null) await Keep(b, h, "fleches " + (way + 1)); return s;
+            await Task.Delay(40); if (Native.GetForegroundWindow() == h && front != h) Native.SetForegroundWindow(Native.IsWindow(front) ? front : Handle);
+        }
+        catch (Exception x) { FarmLog(x.ToString()); }
+        if (mine) Native.Pos(Handle, new IntPtr(-2), Rectangle.Empty, keep); if (!minimized && !exiting && !b.Detached) FixZ(!grid);
+        if (veil != null) { await Task.Delay(80); veil.Close(); veil.Dispose(); } nudging = false; return done;
     }
     // Attend que le pseudo du centre ait change et soit stable.
     async Task<Seen> Settle(IntPtr h, int row, int was)
