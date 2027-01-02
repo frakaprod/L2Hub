@@ -204,42 +204,56 @@ partial class MainForm
     }
     // Le bon perso est-il vraiment selectionne ? Le pseudo du centre fait foi. S'il est illisible, on n'accepte que la selection d'origine du jeu, jamais le resultat d'un clic.
     static bool Picked(Seen s, int row, bool touched) { return s.Who >= 0 ? s.Who == row && (s.Lit == row || s.Lit < 0) : !touched && s.Lit == row; }
-    const int Ways = 9;
-    // Facons de selectionner une banniere. La souris du joueur n'est jamais deplacee : le jeu suit la position donnee par message, mais n'accepte l'appui que dans certaines conditions.
-    // 1 et 2 : en arriere-plan, bouton marque comme enfonce dans l'etat clavier du jeu. 3 a 6 : box active un court instant, sous une image figee. 7 a 9 : variantes.
-    // Rend l'ecran obtenu, ou null s'il a disparu.
+    const int Ways = 5;
+    // Le jeu suit la position donnee par message, mais lit le bouton sur la vraie souris. On separe donc les deux : la position part par message,
+    // et l'appui est simule sans deplacer le pointeur, pendant qu'une fenetre invisible placee dessous l'absorbe.
+    // 1 : box en arriere-plan. 2 a 5 : box active un court instant, sous une image figee. Rend l'ecran obtenu, ou null s'il a disparu.
     async Task<Seen> Select(Box b, IntPtr h, int row, Seen s, int way)
     {
         Point c = Roster.Spot(s.W, s.Top, row), away = new Point(s.W / 2, s.H / 3); double z = Cfg.Zoom > 1.01 ? Cfg.Zoom : 1; c = new Point((int)(c.X * z), (int)(c.Y * z)); away = new Point((int)(away.X * z), (int)(away.Y * z)); int had = s.Who;
-        if (way == 0) await Press(h, c, away, 300, false, true, false);
-        else if (way == 1) { Wake(h); await Task.Delay(200); await Press(h, c, away, 300, false, true, false); }
-        else if (way == 2) await InFront(b, h, delegate { return Press(h, c, away, 200, false, false, false); });
-        else if (way == 3) await InFront(b, h, delegate { return Press(h, c, away, 250, false, true, false); });
-        else if (way == 4) await InFront(b, h, delegate { return Press(h, c, away, 150, true, true, true); });
-        else if (way == 5) await InFront(b, h, async delegate { int dir = row > had ? 0x28 : 0x26; for (int i = 0; i < Math.Abs(row - had); i++) { Native.PostKey(h, dir); await Task.Delay(200); } });
-        else if (way == 6) await Press(h, c, away, 300, true, false, false);
-        else if (way == 7) await Press(h, c, away, 150, false, true, true);
-        else { Wake(h); await Task.Delay(200); await Press(h, c, away, 200, true, false, true); }
-        s = await Settle(h, row, had); await Keep(b, h, "essai " + (way + 1)); return s;
+        for (int i = 0; i < 600 && (Native.IdleMs() < 500 || Native.ButtonDown()); i++) { await Task.Delay(100); if (exiting || h != b.Hwnd || b.Step != 5) return s; } // le joueur est occupe : on attend une pause d'une demi-seconde
+        if (way == 0) await Press(h, c, away, 260, true);
+        else if (way == 1) await InFront(b, h, delegate { return Press(h, c, away, 200, true); });
+        else if (way == 2) await InFront(b, h, delegate { return Press(h, c, away, 200, false); });
+        else if (way == 3) await InFront(b, h, async delegate { await Press(h, c, away, 120, true); await Task.Delay(150); await Press(h, c, away, 120, true); });
+        else await InFront(b, h, async delegate { await Task.Delay(500); await Press(h, c, away, 450, false); });
+        s = await Settle(h, row, had); await Keep(b, h, "geste " + (way + 1)); return s;
     }
-    static void Wake(IntPtr h) { Native.Post(h, 0x1C, 1, Point.Empty); Native.Post(h, 0x86, 1, Point.Empty); Native.Post(h, 0x06, 1, Point.Empty); Native.Post(h, 0x07, 0, Point.Empty); }
-    // held : l'etat du bouton est aussi inscrit dans la file d'entree du jeu. twice : double clic.
-    async Task Press(IntPtr h, Point c, Point away, int hold, bool send, bool held, bool twice)
+    // told : annoncer aussi l'appui par message.
+    async Task Press(IntPtr h, Point c, Point away, int hold, bool told)
     {
-        MouseMsg(h, 0x200, 0, new Point(c.X - 6, c.Y), send); await Task.Delay(120); MouseMsg(h, 0x200, 0, c, send); await Task.Delay(180); bool tied = held && Native.Hold(h, true);
-        try
+        using (Catcher k = new Catcher())
         {
-            for (int k = 0; k < (twice ? 2 : 1); k++) { MouseMsg(h, k == 0 ? 0x201u : 0x203u, 1, c, send); await Task.Delay(hold / 2); MouseMsg(h, 0x200, 1, c, send); await Task.Delay(hold / 2); if (tied) Native.Lift(); MouseMsg(h, 0x202, 0, c, send); await Task.Delay(90); }
+            k.Show(); k.Follow(); Native.Post(h, 0x200, 0, new Point(c.X - 6, c.Y)); await Task.Delay(90); Native.Post(h, 0x200, 0, c); await Task.Delay(140);
+            k.Follow(); await Task.Delay(20); if (Native.ButtonDown() || Native.WindowFromPoint(Cursor.Position) != k.Handle) { FarmLog("  appui annule, pointeur non couvert"); return; } // jamais de clic ailleurs que dans notre fenetre
+            bool sw = SystemInformation.MouseButtonsSwapped; Native.Mouse(sw ? 8 : 2, Point.Empty);
+            try { if (told) Native.Post(h, 0x201, 1, c); for (int t = 0; t < hold; t += 40) { await Task.Delay(40); Native.Post(h, 0x200, 1, c); k.Follow(); } }
+            finally { Native.Mouse(sw ? 16 : 4, Point.Empty); }
+            if (told) Native.Post(h, 0x202, 0, c); await Task.Delay(130); Native.Post(h, 0x200, 0, away); await Task.Delay(40); FarmLog("  appui absorbe : " + k.Got);
         }
-        finally { if (tied) Native.Hold(h, false); }
-        await Task.Delay(120); MouseMsg(h, 0x200, 0, away, send);
     }
-    static void MouseMsg(IntPtr h, uint m, int w, Point p, bool send) { if (send) Native.SendMouse(h, m, w, p); else Native.Post(h, m, w, p); }
     // Attend que le pseudo du centre ait change et soit stable.
     async Task<Seen> Settle(IntPtr h, int row, int was)
     {
         Seen s = null, last = null; int none = 0;
         for (int i = 0; i < 7; i++) { await Task.Delay(220); await Awake(h); s = await Look(h); if (s == null) { if (++none >= 3) return null; continue; } if (s.Who >= 0 && s.Who != was && last != null && last.Who == s.Who && last.Lit == s.Lit) return s; last = s; }
         return last;
+    }
+}
+
+// Petite fenetre invisible sous le pointeur : recoit l'appui simule a la place de ce qui se trouve dessous. Ne prend jamais la main.
+class Catcher : Form
+{
+    public int Got;
+    protected override bool ShowWithoutActivation { get { return true; } }
+    protected override CreateParams CreateParams { get { CreateParams c = base.CreateParams; c.ExStyle |= 0x80000 | 0x08000000 | 0x80 | 0x8; return c; } }
+    public Catcher() { AutoScaleMode = AutoScaleMode.None; FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; BackColor = Color.Black; Bounds = Around(); }
+    static Rectangle Around() { Point p = Cursor.Position; return new Rectangle(p.X - 150, p.Y - 150, 300, 300); }
+    public void Follow() { Native.Pos(Handle, new IntPtr(-1), Around(), 0x10); } // suit le pointeur, devant tout, sans s'activer
+    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Native.SetLayeredWindowAttributes(Handle, 0, 1, 2); }
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == 0x21) { m.Result = new IntPtr(3); return; } // cliquer dessus ne l'active pas
+        if (m.Msg == 0x201 || m.Msg == 0x204) Got++; if (m.Msg >= 0x201 && m.Msg <= 0x209) return; base.WndProc(ref m);
     }
 }
